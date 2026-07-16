@@ -271,7 +271,7 @@ MonoBehaviour:
   <DodgeSpeed>k__BackingField: 15
   <DodgeDuration>k__BackingField: 0.25
   <DodgeUpwardSpeed>k__BackingField: 4
-  <Gravity>k__BackingField: -18
+  <Gravity>k__BackingField: -16
   <TerminalVelocity>k__BackingField: -53
   <StandingFallSpeed>k__BackingField: -3.75
   <JumpTimeout>k__BackingField: 0

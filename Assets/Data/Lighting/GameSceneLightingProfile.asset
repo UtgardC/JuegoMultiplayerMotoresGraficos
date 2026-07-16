@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0f87d7ff9a6d4c749955b2fffe608087, type: 3}
   m_Name: GameSceneLightingProfile
   m_EditorClassIdentifier: Assembly-CSharp::LightingProfile
-  skybox: {fileID: 2100000, guid: 0205235cbce360f41b2df2b8a5410634, type: 2}
+  skybox: {fileID: 2100000, guid: 2b64dab19c6ee30408f15bbf8e334c89, type: 2}
   sun: {fileID: 0}
   ambientMode: 0
   ambientLight: {r: 0.212, g: 0.227, b: 0.259, a: 1}
