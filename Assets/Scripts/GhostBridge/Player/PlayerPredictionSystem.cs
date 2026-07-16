@@ -7,6 +7,7 @@ using Unity.NetCode;
 using Unity.Transforms;
 using UnityEngine;
 using Unity.MP_FPS;
+using Gameplay.Leaderboard;
 
 [WorldSystemFilter(WorldSystemFilterFlags.ClientSimulation)]
 [UpdateInGroup(typeof(PredictedSimulationSystemGroup))]
@@ -56,6 +57,11 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
 
     protected override void OnUpdate()
     {
+        if (LeaderboardManager.IsMatchFinishedInWorld(World))
+        {
+            return;
+        }
+
         var networkTime = SystemAPI.GetSingleton<NetworkTime>();
         uint tick = networkTime.ServerTick.TickIndexForValidTick;
 

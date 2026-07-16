@@ -2,6 +2,7 @@
 using UnityEngine.UIElements;
 using Unity.Entities;
 using Unity.NetCode;
+using UnityEngine.InputSystem.Users;
 using Gameplay.Leaderboard;
 
 namespace Unity.MP_FPS
@@ -26,7 +27,18 @@ namespace Unity.MP_FPS
         private Label m_MatchTimerLabel;
         private Label m_MatchKillsLabel;
         private Label m_MatchTopLabel;
+        private VisualElement m_MatchInfoContainer;
+        private VisualElement m_MatchResultOverlay;
+        private Label m_MatchResultLabel;
+        private Label m_MatchResultPointsLabel;
         private int m_LocalNetworkId = -1;
+        private UIDocument m_UiDocument;
+        private float m_DefaultSortingOrder;
+        private bool m_MatchResultShown;
+        private bool m_GameplayInputPaused;
+        private bool m_PlayerInputWasEnabled;
+        private bool m_FpsInputWasEnabled;
+        private InputSystem_Actions m_PausedControls;
 
         // UI-side timer to ensure shot feedback is visible for a minimum duration.
         private float m_shotFeedbackTimer = 0f;
@@ -43,10 +55,13 @@ namespace Unity.MP_FPS
         private World m_ClientWorld;
         private EntityManager m_EntityManager;
         private EntityQuery m_LocalPlayerQuery;
+        private EntityQuery m_LocalNetworkIdQuery;
 
         void OnEnable()
         {
-            m_RootElement = GetComponent<UIDocument>().rootVisualElement;
+            m_UiDocument = GetComponent<UIDocument>();
+            m_DefaultSortingOrder = m_UiDocument.sortingOrder;
+            m_RootElement = m_UiDocument.rootVisualElement;
 
             // Find the UI elements by name
             m_HealthBar = m_RootElement.Q<ProgressBar>("player-health-bar");
@@ -65,6 +80,20 @@ namespace Unity.MP_FPS
             m_MatchTimerLabel = m_RootElement.Q<Label>("match-timer-label");
             m_MatchKillsLabel = m_RootElement.Q<Label>("match-kills-label");
             m_MatchTopLabel = m_RootElement.Q<Label>("match-top-label");
+            m_MatchInfoContainer = m_RootElement.Q<VisualElement>("match-info-container");
+            m_MatchResultOverlay = m_RootElement.Q<VisualElement>("match-result-overlay");
+            m_MatchResultLabel = m_RootElement.Q<Label>("match-result-label");
+            m_MatchResultPointsLabel = m_RootElement.Q<Label>("match-result-points-label");
+
+            if (m_MatchResultOverlay != null)
+            {
+                m_MatchResultOverlay.style.display = DisplayStyle.None;
+            }
+        }
+
+        private void OnDisable()
+        {
+            ResetMatchResultPresentation();
         }
 
         private void InitializeEcs()
@@ -89,6 +118,9 @@ namespace Unity.MP_FPS
                     ComponentType.ReadOnly<GhostOwnerIsLocal>(),
                     ComponentType.ReadOnly<GhostOwner>()
                 );
+                m_LocalNetworkIdQuery = m_EntityManager.CreateEntityQuery(
+                    ComponentType.ReadOnly<NetworkId>()
+                );
 
                 m_LocalNetworkId = -1;
             }
@@ -103,7 +135,11 @@ namespace Unity.MP_FPS
                 m_RootElement.style.display = isInGame ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
-            if (!isInGame) return;
+            if (!isInGame)
+            {
+                ResetMatchResultPresentation();
+                return;
+            }
 
             // If the world was destroyed (e.g., returned to main menu), try to re-initialize
             if (m_ClientWorld == null || !m_ClientWorld.IsCreated)
@@ -115,17 +151,22 @@ namespace Unity.MP_FPS
             bool hasLocalPlayer = m_EntityManager != null &&
                                   m_LocalPlayerQuery.TryGetSingleton(out playerData);
 
-            if (hasLocalPlayer && m_LocalPlayerQuery.TryGetSingleton(out GhostOwner ghostOwner))
+            if (m_EntityManager != null &&
+                m_LocalNetworkIdQuery.TryGetSingleton(out NetworkId localNetworkId))
+            {
+                m_LocalNetworkId = localNetworkId.Value;
+            }
+            else if (hasLocalPlayer && m_LocalPlayerQuery.TryGetSingleton(out GhostOwner ghostOwner))
             {
                 m_LocalNetworkId = ghostOwner.NetworkId;
             }
 
-            UpdateMatchHud();
-            SetCombatHudVisible(hasLocalPlayer);
+            bool matchFinished = UpdateMatchHud();
+            SetCombatHudVisible(hasLocalPlayer && !matchFinished);
 
             // Keep the match clock and score visible while the character is waiting
             // to respawn, but do not show stale health, ammo or reticle values.
-            if (!hasLocalPlayer)
+            if (matchFinished || !hasLocalPlayer)
             {
                 return;
             }
@@ -170,15 +211,20 @@ namespace Unity.MP_FPS
             UpdateReticleVisual(playerData);
         }
 
-        private void UpdateMatchHud()
+        private bool UpdateMatchHud()
         {
+            if (m_MatchResultShown)
+            {
+                return true;
+            }
+
             if (m_ClientWorld == null ||
                 !LeaderboardManager.TryGetInstanceFromWorld(m_ClientWorld, out var leaderboard))
             {
                 if (m_MatchTimerLabel != null) m_MatchTimerLabel.text = "--:--";
                 if (m_MatchKillsLabel != null) m_MatchKillsLabel.text = "KILLS: 0";
                 if (m_MatchTopLabel != null) m_MatchTopLabel.text = "TOP: 0";
-                return;
+                return false;
             }
 
             int totalSeconds = Mathf.CeilToInt(leaderboard.GetDisplayedRemainingTime());
@@ -192,6 +238,119 @@ namespace Unity.MP_FPS
             leaderboard.TryGetScoreSummary(m_LocalNetworkId, out int localKills, out int topKills);
             if (m_MatchKillsLabel != null) m_MatchKillsLabel.text = $"KILLS: {localKills}";
             if (m_MatchTopLabel != null) m_MatchTopLabel.text = $"TOP: {topKills}";
+
+            if (leaderboard.TryGetLocalMatchResult(m_LocalNetworkId, out int points, out bool victory))
+            {
+                ShowMatchResult(points, victory);
+                return true;
+            }
+
+            return false;
+        }
+
+        private void ShowMatchResult(int points, bool victory)
+        {
+            if (m_MatchResultShown)
+            {
+                return;
+            }
+
+            m_MatchResultShown = true;
+
+            if (m_MatchResultLabel != null)
+            {
+                m_MatchResultLabel.text = victory ? "VICTORIA" : "DERROTA";
+                m_MatchResultLabel.style.color = victory
+                    ? new Color(0.25f, 1f, 0.35f)
+                    : new Color(1f, 0.25f, 0.2f);
+            }
+
+            if (m_MatchResultPointsLabel != null)
+            {
+                m_MatchResultPointsLabel.text = $"PUNTOS: {points}";
+            }
+
+            if (m_MatchInfoContainer != null)
+            {
+                m_MatchInfoContainer.style.display = DisplayStyle.None;
+            }
+
+            if (m_MatchResultOverlay != null)
+            {
+                m_MatchResultOverlay.style.display = DisplayStyle.Flex;
+            }
+
+            // Keep the result above respawn and leaderboard documents.
+            if (m_UiDocument != null)
+            {
+                m_UiDocument.sortingOrder = 2000f;
+            }
+
+            PauseGameplayInput();
+        }
+
+        private void PauseGameplayInput()
+        {
+            if (m_GameplayInputPaused || InputUser.all.Count == 0)
+            {
+                return;
+            }
+
+            InputUser user = InputSystemManager.GetFirstInputUser();
+            if (!user.valid || user.actions is not InputSystem_Actions controls)
+            {
+                return;
+            }
+
+            m_PausedControls = controls;
+            m_PlayerInputWasEnabled = controls.Player.enabled;
+            m_FpsInputWasEnabled = controls.FPS.enabled;
+
+            controls.Player.Disable();
+            controls.FPS.Disable();
+            m_GameplayInputPaused = true;
+        }
+
+        private void ResetMatchResultPresentation()
+        {
+            if (!m_MatchResultShown && !m_GameplayInputPaused)
+            {
+                return;
+            }
+
+            if (m_MatchResultOverlay != null)
+            {
+                m_MatchResultOverlay.style.display = DisplayStyle.None;
+            }
+
+            if (m_MatchInfoContainer != null)
+            {
+                m_MatchInfoContainer.style.display = DisplayStyle.Flex;
+            }
+
+            if (m_UiDocument != null)
+            {
+                m_UiDocument.sortingOrder = m_DefaultSortingOrder;
+            }
+
+            if (m_PausedControls != null)
+            {
+                if (m_PlayerInputWasEnabled)
+                {
+                    m_PausedControls.Player.Enable();
+                }
+
+                if (m_FpsInputWasEnabled)
+                {
+                    m_PausedControls.FPS.Enable();
+                }
+            }
+
+            m_PausedControls = null;
+            m_PlayerInputWasEnabled = false;
+            m_FpsInputWasEnabled = false;
+            m_GameplayInputPaused = false;
+            m_MatchResultShown = false;
         }
 
         private void SetCombatHudVisible(bool visible)

@@ -268,11 +268,11 @@ MonoBehaviour:
   <SprintAnimationMotionScale>k__BackingField: 2
   <JumpHeight>k__BackingField: 1.2
   <DoubleJumpHeight>k__BackingField: 1.2
-  <DodgeSpeed>k__BackingField: 15
-  <DodgeDuration>k__BackingField: 0.25
-  <DodgeUpwardSpeed>k__BackingField: 4
+  <DodgeSpeed>k__BackingField: 14
+  <DodgeDuration>k__BackingField: 0.18
+  <DodgeUpwardSpeed>k__BackingField: 3
   <Gravity>k__BackingField: -16
-  <TerminalVelocity>k__BackingField: -53
+  <TerminalVelocity>k__BackingField: -250
   <StandingFallSpeed>k__BackingField: -3.75
   <JumpTimeout>k__BackingField: 0
   <FallTimeout>k__BackingField: 0.15

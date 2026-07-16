@@ -57,7 +57,8 @@ public class FirstPersonController : MonoBehaviour
             LandTrigger = 1 << 7,
             AirJumpUsed = 1 << 8,
             AirDodgeUsed = 1 << 9,
-            JumpInputConsumed = 1 << 10
+            JumpInputConsumed = 1 << 10,
+            JumpPadLaunchConsumed = 1 << 11
         }
 
         //WARNING WARNING: Adding more members to this struct might break network serialisation speak to Claire/Andy B
@@ -142,6 +143,13 @@ public class FirstPersonController : MonoBehaviour
             set => SetFlag(StateFlag.JumpInputConsumed, value);
         }
 
+        [GhostField(SendData = false)]
+        public bool JumpPadLaunchConsumed
+        {
+            get => (StateFlags & (uint)StateFlag.JumpPadLaunchConsumed) != 0;
+            set => SetFlag(StateFlag.JumpPadLaunchConsumed, value);
+        }
+
         public quaternion CurrentRotation;
         public float3 CurrentPosition;
         public float3 GroundNormal;
@@ -190,6 +198,10 @@ public class FirstPersonController : MonoBehaviour
         {
             CurrentPosition = worldPosition;
             CurrentRotation = worldRotation;
+            MovementRequest = float3.zero;
+            MovementSpeed = 0f;
+            DodgeDirection = float3.zero;
+            DodgeTimeRemaining = 0f;
 
             Quaternion rot = worldRotation;
             PitchDegrees = rot.eulerAngles.y;
@@ -257,6 +269,7 @@ public class FirstPersonController : MonoBehaviour
 
     private const int k_NumPhysicsResults = 8;
     private readonly RaycastHit[] m_GroundCheckRaycastResults = new RaycastHit[k_NumPhysicsResults];
+    private readonly Collider[] m_TriggerOverlapResults = new Collider[16];
 
     private const float k_DefaultSpeedChange = 20f;
 
@@ -503,17 +516,69 @@ public class FirstPersonController : MonoBehaviour
             state.GroundNormal = groundCollision.FlattestHitNormal;
             GroundPhysicsMaterial = groundCollision.ClosestHitSurfaceType;
 
-            JumpPad jumpPad = groundCollision.FlattestHitCollider.GetComponentInParent<JumpPad>();
-            if (jumpPad != null)
-            {
-                LaunchFromJumpPad(ref state, jumpPad.LaunchSpeed);
-            }
         }
         else
         {
             state.GroundNormal = k_UpVector;
             GroundPhysicsMaterial = null;
         }
+
+        UpdateJumpPadTrigger(ref state);
+    }
+
+    private void UpdateJumpPadTrigger(ref ControllerState state)
+    {
+        bool isInsideJumpPad = TryGetOverlappingJumpPad(state, out JumpPad jumpPad);
+        if (!isInsideJumpPad)
+        {
+            state.JumpPadLaunchConsumed = false;
+            return;
+        }
+
+        if (state.JumpPadLaunchConsumed)
+        {
+            return;
+        }
+
+        state.JumpPadLaunchConsumed = true;
+        LaunchFromJumpPad(ref state, jumpPad.LaunchSpeed);
+    }
+
+    private bool TryGetOverlappingJumpPad(in ControllerState state, out JumpPad jumpPad)
+    {
+        Vector3 up = math.rotate(state.CurrentRotation, k_UpVector);
+        Vector3 centre = state.CurrentPosition +
+                         math.rotate(state.CurrentRotation, (float3)m_Controller.center);
+        float radius = m_Controller.radius;
+        float halfSegment = Mathf.Max(0f, (m_Controller.height * 0.5f) - radius);
+        Vector3 point0 = centre - up * halfSegment;
+        Vector3 point1 = centre + up * halfSegment;
+
+        int hitCount = Physics.OverlapCapsuleNonAlloc(
+            point0,
+            point1,
+            radius,
+            m_TriggerOverlapResults,
+            Physics.AllLayers,
+            QueryTriggerInteraction.Collide);
+
+        for (int i = 0; i < hitCount; i++)
+        {
+            Collider overlap = m_TriggerOverlapResults[i];
+            if (overlap != null && overlap.TryGetComponent(out jumpPad))
+            {
+                return true;
+            }
+
+            jumpPad = overlap != null ? overlap.GetComponentInParent<JumpPad>() : null;
+            if (jumpPad != null)
+            {
+                return true;
+            }
+        }
+
+        jumpPad = null;
+        return false;
     }
 
     private static void LaunchFromJumpPad(ref ControllerState state, float launchSpeed)
@@ -758,15 +823,11 @@ public class FirstPersonController : MonoBehaviour
                math.lengthsq(input.MoveInput) >= k_MoveInputDeadzone * k_MoveInputDeadzone;
     }
 
-    private static float3 CalculateMovementFromInput(ref ControllerState state, in ControllerConsts consts,
-        in ControllerConsts.StateConsts stateConsts, in PlayerInput input, bool updateRotation, float deltaTime)
+    private static float3 CalculateMovementFromInput(ref ControllerState state, in PlayerInput input)
     {
-        if (updateRotation)
-        {
-            state.YawDegrees = input.LookYawPitchDegrees.x;
-            state.PitchDegrees = input.LookYawPitchDegrees.y;
-            state.CurrentRotation = quaternion.RotateY(math.radians(state.YawDegrees));
-        }
+        state.YawDegrees = input.LookYawPitchDegrees.x;
+        state.PitchDegrees = input.LookYawPitchDegrees.y;
+        state.CurrentRotation = quaternion.RotateY(math.radians(state.YawDegrees));
 
         var rotQuat = state.CurrentRotation; // Use the rotation already calculated above
         var localMove = new float3(input.MoveInput.x, 0f, input.MoveInput.y);
@@ -780,17 +841,6 @@ public class FirstPersonController : MonoBehaviour
 
         // Multiply the pure direction by the final speed calculated in AccumulateMovement.
         return worldDir * state.MovementSpeed;
-    }
-
-    private static float3 CalculateMovementFromDodge(ref ControllerState state, in PlayerInput input)
-    {
-        // Looking remains responsive during the dodge, but the impulse direction
-        // is fixed when the second tap is detected and cannot be steered afterwards.
-        state.YawDegrees = input.LookYawPitchDegrees.x;
-        state.PitchDegrees = input.LookYawPitchDegrees.y;
-        state.CurrentRotation = quaternion.RotateY(math.radians(state.YawDegrees));
-
-        return state.DodgeDirection * state.MovementSpeed;
     }
 
     private static void AddMovementFromJumpFall(ref float3 moveDelta, in ControllerState state)
@@ -812,40 +862,60 @@ public class FirstPersonController : MonoBehaviour
 
         GetStateConsts(out var stateConsts, ref state, in input, in consts, deltaTime);
 
-        var updateRotation = true;
-
-        float combinedMoveSpeedModifier = 1f;
-
-        float modifiedTargetMoveSpeed = isDodging
-            ? consts.DodgeSpeed
-            : stateConsts.Speed * combinedMoveSpeedModifier; //don't apply modifiers to the aiming speed
-
-        float inputMagnitude = isDodging ? 1f : math.length(input.MoveInput);
+        float inputMagnitude = math.length(input.MoveInput);
 
         // apply analog deadzone
         inputMagnitude = inputMagnitude >= k_MoveInputDeadzone ? 1f : 0f;
 
-        float applyTargetSpeed = modifiedTargetMoveSpeed * inputMagnitude;
-        float blendAlpha = deltaTime * stateConsts.SpeedChangeRate;
+        // Calculate the requested input velocity first. MovementSpeed is temporarily
+        // the target speed used by CalculateMovementFromInput.
+        state.MovementSpeed = stateConsts.Speed * inputMagnitude;
+        float3 targetHorizontalVelocity = CalculateMovementFromInput(ref state, input);
+        targetHorizontalVelocity.y = 0f;
 
-        state.MovementSpeed = applyTargetSpeed;
+        float3 currentHorizontalVelocity = state.MovementRequest;
+        currentHorizontalVelocity.y = 0f;
+
+        float3 horizontalVelocity;
+        if (isDodging)
+        {
+            // The initial impulse stays cardinal and unsteerable.
+            horizontalVelocity = state.DodgeDirection * consts.DodgeSpeed;
+        }
+        else
+        {
+            // Preserve the previous horizontal velocity, then smoothly converge on
+            // the new input. This provides acceleration, braking and a dodge tail.
+            float blendAlpha = math.saturate(deltaTime * stateConsts.SpeedChangeRate);
+            horizontalVelocity = math.lerp(currentHorizontalVelocity, targetHorizontalVelocity, blendAlpha);
+
+            if (math.lengthsq(targetHorizontalVelocity) <= math.EPSILON &&
+                math.lengthsq(horizontalVelocity) < 0.0001f)
+            {
+                horizontalVelocity = float3.zero;
+            }
+        }
+
+        state.MovementRequest = horizontalVelocity;
+        state.MovementSpeed = math.length(horizontalVelocity);
+
+        bool hasHorizontalMovement = math.lengthsq(horizontalVelocity) > 0.0001f;
         state.AnimatorTargetSpeedChangeRate = stateConsts.SpeedChangeRate;
-        state.AnimatorTargetSpeed = (isDodging ? consts.Sprint.Speed : stateConsts.Speed) * inputMagnitude;
-        state.AnimatorMotionSpeed = inputMagnitude > 0f ? state.MovementSpeed : 1f; //play the idle at 1x
+        state.AnimatorTargetSpeed = hasHorizontalMovement
+            ? (isDodging ? consts.Sprint.Speed : stateConsts.Speed)
+            : 0f;
+        state.AnimatorMotionSpeed = hasHorizontalMovement ? state.MovementSpeed : 1f; //play the idle at 1x
 
         state.AnimatorMotion = float3.zero;
         state.AnimatorMotionChangeRate = 0f;
 
         var moveDelta = float3.zero;
-        updateRotation &= applyTargetSpeed > 0f;
 
         switch (state.MovementType)
         {
             case MovementType.Standing:
                 {
-                    moveDelta = isDodging
-                        ? CalculateMovementFromDodge(ref state, input)
-                        : CalculateMovementFromInput(ref state, consts, stateConsts, input, true, deltaTime);
+                    moveDelta = horizontalVelocity;
                     AddMovementFromJumpFall(ref moveDelta, state);
                 }
                 break;
@@ -853,9 +923,7 @@ public class FirstPersonController : MonoBehaviour
             case MovementType.Jumping:
             case MovementType.Falling:
                 {
-                    moveDelta = isDodging
-                        ? CalculateMovementFromDodge(ref state, input)
-                        : CalculateMovementFromInput(ref state, consts, stateConsts, input, true, deltaTime);
+                    moveDelta = horizontalVelocity;
                     AddMovementFromJumpFall(ref moveDelta, state);
                 }
                 break;
@@ -869,7 +937,6 @@ public class FirstPersonController : MonoBehaviour
         }
 
         accumulatedMovement += moveDelta * deltaTime;
-        state.MovementRequest = accumulatedMovement;
 
 #if DEBUG_RENDER_MOVEMENT
         Debug.DrawLine(state.CurrentPosition, state.CurrentPosition + accumulatedMovement, GetDebugColour(state.MovementType), k_DebugRenderingTimeout);
@@ -1076,19 +1143,13 @@ public class FirstPersonController : MonoBehaviour
 
     private static void AccumulateGravity(ref ControllerState state, in ControllerConsts consts, float deltaTime)
     {
-        // apply gravity over time if we haven't reached terminal (multiply by delta time twice to linearly speed up over time)
-        var terminalVelocity = consts.TerminalVelocity;
-
-        if (state.JumpFallSpeed > terminalVelocity)
-        {
-            state.JumpFallSpeed += consts.Gravity * deltaTime;
-        }
-
-        // Handle the terminal velocity becoming much smaller due to umbrella opening
-        else if (state.JumpFallSpeed <= terminalVelocity)
-        {
-            state.JumpFallSpeed = Mathf.Lerp(state.JumpFallSpeed, terminalVelocity, deltaTime);
-        }
+        // Keep downward speed monotonic. The previous Lerp could overshoot the limit
+        // and then correct it over several frames, which made network reconciliation
+        // more visible during long falls.
+        float terminalVelocity = math.min(0f, consts.TerminalVelocity);
+        state.JumpFallSpeed = math.max(
+            state.JumpFallSpeed + consts.Gravity * deltaTime,
+            terminalVelocity);
     }
 
     public async void SpawnPredictedProjectile(uint spawnTick, uint weaponId, Vector3 spawnPosition,

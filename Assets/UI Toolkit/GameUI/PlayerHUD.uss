@@ -47,6 +47,36 @@
     -unity-text-align: middle-right;
 }
 
+#match-result-overlay {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    background-color: rgba(0, 0, 0, 0.82);
+}
+
+#match-result-label {
+    color: white;
+    font-size: 108px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    text-shadow: 4px 4px 6px rgb(0, 0, 0);
+}
+
+#match-result-points-label {
+    margin-top: 18px;
+    color: white;
+    font-size: 38px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    text-shadow: 2px 2px 4px rgb(0, 0, 0);
+}
+
 #weapon-info-container,
 #health-info-container {
     position: absolute;

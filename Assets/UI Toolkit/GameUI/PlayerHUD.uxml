@@ -24,4 +24,8 @@
     <ui:VisualElement name="reticle-container" picking-mode="Ignore">
         <ui:VisualElement name="player-reticle" picking-mode="Ignore"/>
     </ui:VisualElement>
+    <ui:VisualElement name="match-result-overlay" picking-mode="Position">
+        <ui:Label name="match-result-label" text="VICTORIA" picking-mode="Ignore"/>
+        <ui:Label name="match-result-points-label" text="PUNTOS: 0" picking-mode="Ignore"/>
+    </ui:VisualElement>
 </ui:UXML>

@@ -2,6 +2,7 @@
 using Unity.NetCode;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Gameplay.Leaderboard;
 
 namespace Unity.MP_FPS.UI
 {
@@ -63,6 +64,14 @@ namespace Unity.MP_FPS.UI
             {
                 InitializeEcs();
                 if (m_ClientWorld == null) return;
+            }
+
+            if (LeaderboardManager.TryGetInstanceFromWorld(m_ClientWorld, out var leaderboard) &&
+                leaderboard.IsMatchFinished)
+            {
+                RespawnCamera.gameObject.SetActive(false);
+                m_RespawnScreen.style.display = DisplayStyle.None;
+                return;
             }
 
             bool isPlayerAlive = m_LocalPlayerQuery.HasSingleton<PredictedPlayerGhost>();

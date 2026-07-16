@@ -39,6 +39,11 @@ namespace Unity.MP_FPS
 
         private void Update()
         {
+            if (LeaderboardManager.ClientInstance?.IsMatchFinished == true)
+            {
+                return;
+            }
+
             if (GhostGameObject == null || !GhostGameObject.IsGhostLinked())
             {
                 var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(_weaponId);
@@ -62,6 +67,11 @@ namespace Unity.MP_FPS
 
         public void UpdateServer(float deltaTime)
         {
+            if (LeaderboardManager.IsMatchFinishedInWorld(GhostGameObject.World))
+            {
+                return;
+            }
+
             var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(_weaponId);
             Move(deltaTime, weaponData.ProjectileSpeed);
 
@@ -82,6 +92,11 @@ namespace Unity.MP_FPS
 
         public void UpdateClient(float deltaTime)
         {
+            if (LeaderboardManager.IsMatchFinishedInWorld(GhostGameObject.World))
+            {
+                return;
+            }
+
             var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(_weaponId);
             Move(deltaTime, weaponData.ProjectileSpeed);
         }

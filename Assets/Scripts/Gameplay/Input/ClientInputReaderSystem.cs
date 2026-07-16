@@ -1,4 +1,5 @@
 using Unity.Entities;
+using Gameplay.Leaderboard;
 using Unity.MP_FPS;
 using Unity.Mathematics;
 using Unity.NetCode;
@@ -26,6 +27,20 @@ public partial class ClientInputReaderSystem : SystemBase
 
     protected override void OnUpdate()
     {
+        if (LeaderboardManager.IsMatchFinishedInWorld(World))
+        {
+            // Keep sending neutral commands so NetCode remains alive while gameplay is paused.
+            foreach (var (input, movementInput) in
+                     SystemAPI.Query<RefRW<ClientInput>, RefRW<ClientMovementInput>>())
+            {
+                input.ValueRW = default;
+                movementInput.ValueRW = default;
+            }
+
+            ResetDodgeTapState();
+            return;
+        }
+
         Entity currentLocalPlayer = Entity.Null;
         float3 playerPosition = float3.zero;
 

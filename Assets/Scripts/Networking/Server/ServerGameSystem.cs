@@ -72,7 +72,11 @@ namespace Unity.MP_FPS
             }
 
             HandleJoinRequests(ref state, gameplayMapsEntity, playerEntityPrefabs, ecb);
-            HandlePlayerDeathAndRespawn(ref state, ecb);
+            if (LeaderboardManager.ServerInstance?.IsMatchFinished != true)
+            {
+                HandleDeathZones(ref state);
+                HandlePlayerDeathAndRespawn(ref state, ecb);
+            }
         }
 
         void RefreshClientsMap(ref SystemState state, EntityCommandBuffer ecb,
@@ -186,6 +190,31 @@ namespace Unity.MP_FPS
         private void RemovePlayerFromLeaderboard(int networkId)
         {
             LeaderboardManager.ServerInstance?.RemovePlayer(networkId);
+        }
+
+        [BurstDiscard]
+        private void HandleDeathZones(ref SystemState state)
+        {
+            if (!DeathZone.HasActiveZones)
+            {
+                return;
+            }
+
+            foreach (var (playerGhost, ghostOwner) in
+                     SystemAPI.Query<RefRW<PredictedPlayerGhost>, RefRO<GhostOwner>>())
+            {
+                if (playerGhost.ValueRO.CurrentHealth <= 0f ||
+                    !DeathZone.Contains((Vector3)playerGhost.ValueRO.ControllerState.CurrentPosition))
+                {
+                    continue;
+                }
+
+                int networkId = ghostOwner.ValueRO.NetworkId;
+                playerGhost.ValueRW.LastDamageAmount = playerGhost.ValueRO.CurrentHealth;
+                playerGhost.ValueRW.CurrentHealth = 0f;
+                LeaderboardManager.ServerInstance?.AddEnvironmentalDeath(networkId);
+                Debug.Log($"[Server] Player {networkId} entered a death zone. One point was deducted.");
+            }
         }
 
         private void SpawnPlayerCharacter(ref SystemState state, EntityCommandBuffer ecb, Entity connectionEntity, FixedString64Bytes playerName, int characterIndex)
@@ -313,10 +342,13 @@ namespace Unity.MP_FPS
 
         void HandleJoinRequests(ref SystemState state, Entity gameplayMapsEntity, PlayerEntityPrefabs playerEntityPrefabs, EntityCommandBuffer ecb)
         {
+            bool matchFinished = LeaderboardManager.ServerInstance?.IsMatchFinished == true;
+
             foreach (var (request, rpcReceive, entity) in
                      SystemAPI.Query<RefRO<ClientJoinRequestRpc>, RefRW<ReceiveRpcCommandRequest>>().WithEntityAccess())
             {
-                if (SystemAPI.HasComponent<NetworkId>(rpcReceive.ValueRW.SourceConnection) &&
+                if (!matchFinished &&
+                    SystemAPI.HasComponent<NetworkId>(rpcReceive.ValueRW.SourceConnection) &&
                     !SystemAPI.HasComponent<NetworkStreamInGame>(rpcReceive.ValueRW.SourceConnection))
                 {
                     SpawnPlayerCharacter(ref state, ecb, rpcReceive.ValueRW.SourceConnection, request.ValueRO.PlayerName, request.ValueRO.CharacterIndex);

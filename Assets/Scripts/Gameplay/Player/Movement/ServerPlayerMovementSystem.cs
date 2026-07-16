@@ -93,6 +93,12 @@ namespace Unity.MP_FPS
 
         protected override void OnUpdate()
         {
+            if (LeaderboardManager.IsMatchFinishedInWorld(World))
+            {
+                s_PlayerMovementActive = false;
+                return;
+            }
+
             float deltaTime = World.Time.DeltaTime;
 
             var networkTime = SystemAPI.GetSingleton<NetworkTime>();

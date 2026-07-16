@@ -87,6 +87,13 @@ namespace Gameplay.Leaderboard
                 return;
             }
 
+            // The final standings are immutable. Connections can still be cleaned up,
+            // but a disconnect must not change who won after the clock expired.
+            if (_serverMatchFinished)
+            {
+                return;
+            }
+
             if (GhostGameObject == null || !GhostGameObject.IsGhostLinked() || !GhostGameObject.World.IsCreated)
             {
                 return;
@@ -183,6 +190,36 @@ namespace Gameplay.Leaderboard
             }
         }
 
+        public void AddEnvironmentalDeath(int networkId)
+        {
+            if (Role != MultiplayerRole.Server)
+            {
+                Debug.LogWarning("AddEnvironmentalDeath can only be called on the server.");
+                return;
+            }
+
+            if (GhostGameObject == null || !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated || _serverMatchFinished)
+            {
+                return;
+            }
+
+            var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            for (int i = 0; i < buffer.Length; i++)
+            {
+                if (buffer[i].NetworkId != networkId)
+                {
+                    continue;
+                }
+
+                var entry = buffer[i];
+                entry.Kills--;
+                entry.Deaths++;
+                buffer[i] = entry;
+                return;
+            }
+        }
+
 
         public List<PlayerScoreEntry> GetScores()
         {
@@ -197,6 +234,17 @@ namespace Gameplay.Leaderboard
             }
 
             return scores;
+        }
+
+        public bool IsMatchFinished => Role == MultiplayerRole.Server
+            ? _serverMatchFinished
+            : _clientClockInitialized && _clientMatchPhase == MatchPhase.Finished;
+
+        public static bool IsMatchFinishedInWorld(World world)
+        {
+            return world != null &&
+                   TryGetInstanceFromWorld(world, out var leaderboard) &&
+                   leaderboard.IsMatchFinished;
         }
 
         public float GetDisplayedRemainingTime()
@@ -228,6 +276,11 @@ namespace Gameplay.Leaderboard
 
             bool foundLocalPlayer = false;
             var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            if (buffer.Length > 0)
+            {
+                topKills = buffer[0].Kills;
+            }
+
             for (int i = 0; i < buffer.Length; i++)
             {
                 PlayerScoreEntry entry = buffer[i];
@@ -243,6 +296,22 @@ namespace Gameplay.Leaderboard
             return foundLocalPlayer;
         }
 
+        public bool TryGetLocalMatchResult(int localNetworkId, out int points, out bool victory)
+        {
+            points = 0;
+            victory = false;
+
+            if (!IsMatchFinished ||
+                !TryGetScoreSummary(localNetworkId, out points, out int topKills))
+            {
+                return false;
+            }
+
+            // Every player tied for the highest score wins, including a 0-0 draw.
+            victory = points == topKills;
+            return true;
+        }
+
 
         public void UpdateServer(float deltaTime)
         {
@@ -256,7 +325,14 @@ namespace Gameplay.Leaderboard
 
             var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
 
-            while (_pendingPlayers.Count > 0)
+            // A queued join may arrive on the same frame that the match ends. Discard
+            // it instead of mutating the already published final standings.
+            if (_serverMatchFinished)
+            {
+                _pendingPlayers.Clear();
+            }
+
+            while (!_serverMatchFinished && _pendingPlayers.Count > 0)
             {
                 var (networkId, playerName) = _pendingPlayers.Dequeue();
 

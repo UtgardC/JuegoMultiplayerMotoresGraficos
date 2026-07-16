@@ -44,13 +44,13 @@ public class PredictedPlayerControllerConstsAuthoring : MonoBehaviour
     [field: Space(10)]
     [field: Header("Player Dodge")]
     [field: SerializeField, Tooltip("Horizontal speed applied during a dodge in m/s")]
-    public float DodgeSpeed { get; private set; } = 15f;
+    public float DodgeSpeed { get; private set; } = 14f;
 
-    [field: SerializeField, Tooltip("Duration of the dodge impulse in seconds")]
+    [field: SerializeField, Tooltip("Duration of the fixed dodge impulse before momentum recovery")]
     public float DodgeDuration { get; private set; } = 0.18f;
 
     [field: SerializeField, Tooltip("Vertical speed added when a dodge begins; lower than the jump speed")]
-    public float DodgeUpwardSpeed { get; private set; } = 2.5f;
+    public float DodgeUpwardSpeed { get; private set; } = 3f;
 
     [field: Space(10)]
     [field: Header("Player Gravity")]
