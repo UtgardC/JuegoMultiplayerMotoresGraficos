@@ -53,5 +53,5 @@ Los cinco spawnpoints funcionales están en `SpawnPointsSubScene`, no dentro de 
 3. Muerte y respawn funcionan varias veces.
 4. No hay lugares donde atravesar el suelo o quedar atrapado.
 5. Rifle, shotgun, proyectiles y decals colisionan con el escenario.
-6. Sprint funciona sin desincronización y no permite disparar ni iniciar recarga.
+6. El dash con `Shift` funciona en direcciones cardinales y diagonales sin desincronización ni activaciones repetidas.
 7. El leaderboard aparece y actualiza puntuaciones.

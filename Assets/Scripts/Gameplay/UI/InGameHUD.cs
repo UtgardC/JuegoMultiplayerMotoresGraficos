@@ -25,7 +25,7 @@ namespace Unity.MP_FPS
         private VisualElement m_HealthInfoContainer;
         private VisualElement m_ReticleContainer;
         private Label m_MatchTimerLabel;
-        private Label m_MatchKillsLabel;
+        private Label m_MatchPointsLabel;
         private Label m_MatchTopLabel;
         private VisualElement m_MatchInfoContainer;
         private VisualElement m_MatchResultOverlay;
@@ -78,7 +78,7 @@ namespace Unity.MP_FPS
             m_HealthInfoContainer = m_RootElement.Q<VisualElement>("health-info-container");
             m_ReticleContainer = m_RootElement.Q<VisualElement>("reticle-container");
             m_MatchTimerLabel = m_RootElement.Q<Label>("match-timer-label");
-            m_MatchKillsLabel = m_RootElement.Q<Label>("match-kills-label");
+            m_MatchPointsLabel = m_RootElement.Q<Label>("match-points-label");
             m_MatchTopLabel = m_RootElement.Q<Label>("match-top-label");
             m_MatchInfoContainer = m_RootElement.Q<VisualElement>("match-info-container");
             m_MatchResultOverlay = m_RootElement.Q<VisualElement>("match-result-overlay");
@@ -213,18 +213,23 @@ namespace Unity.MP_FPS
 
         private bool UpdateMatchHud()
         {
-            if (m_MatchResultShown)
-            {
-                return true;
-            }
-
             if (m_ClientWorld == null ||
                 !LeaderboardManager.TryGetInstanceFromWorld(m_ClientWorld, out var leaderboard))
             {
                 if (m_MatchTimerLabel != null) m_MatchTimerLabel.text = "--:--";
-                if (m_MatchKillsLabel != null) m_MatchKillsLabel.text = "KILLS: 0";
+                if (m_MatchPointsLabel != null) m_MatchPointsLabel.text = "POINTS: 0";
                 if (m_MatchTopLabel != null) m_MatchTopLabel.text = "TOP: 0";
                 return false;
+            }
+
+            if (m_MatchResultShown)
+            {
+                if (leaderboard.IsMatchFinished)
+                {
+                    return true;
+                }
+
+                ResetMatchResultPresentation();
             }
 
             int totalSeconds = Mathf.CeilToInt(leaderboard.GetDisplayedRemainingTime());
@@ -235,20 +240,23 @@ namespace Unity.MP_FPS
                 m_MatchTimerLabel.text = $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
             }
 
-            leaderboard.TryGetScoreSummary(m_LocalNetworkId, out int localKills, out int topKills);
-            if (m_MatchKillsLabel != null) m_MatchKillsLabel.text = $"KILLS: {localKills}";
-            if (m_MatchTopLabel != null) m_MatchTopLabel.text = $"TOP: {topKills}";
+            leaderboard.TryGetPointsSummary(m_LocalNetworkId, out int localPoints, out int topPoints);
+            if (m_MatchPointsLabel != null) m_MatchPointsLabel.text = $"POINTS: {localPoints}";
+            if (m_MatchTopLabel != null) m_MatchTopLabel.text = $"TOP: {topPoints}";
 
-            if (leaderboard.TryGetLocalMatchResult(m_LocalNetworkId, out int points, out bool victory))
+            if (leaderboard.TryGetLocalMatchResult(
+                    m_LocalNetworkId,
+                    out int points,
+                    out LeaderboardManager.MatchOutcome outcome))
             {
-                ShowMatchResult(points, victory);
+                ShowMatchResult(points, outcome);
                 return true;
             }
 
             return false;
         }
 
-        private void ShowMatchResult(int points, bool victory)
+        private void ShowMatchResult(int points, LeaderboardManager.MatchOutcome outcome)
         {
             if (m_MatchResultShown)
             {
@@ -259,10 +267,21 @@ namespace Unity.MP_FPS
 
             if (m_MatchResultLabel != null)
             {
-                m_MatchResultLabel.text = victory ? "VICTORIA" : "DERROTA";
-                m_MatchResultLabel.style.color = victory
-                    ? new Color(0.25f, 1f, 0.35f)
-                    : new Color(1f, 0.25f, 0.2f);
+                switch (outcome)
+                {
+                    case LeaderboardManager.MatchOutcome.Victory:
+                        m_MatchResultLabel.text = "VICTORIA";
+                        m_MatchResultLabel.style.color = new Color(0.25f, 1f, 0.35f);
+                        break;
+                    case LeaderboardManager.MatchOutcome.Draw:
+                        m_MatchResultLabel.text = "EMPATE";
+                        m_MatchResultLabel.style.color = new Color(1f, 0.78f, 0.2f);
+                        break;
+                    default:
+                        m_MatchResultLabel.text = "DERROTA";
+                        m_MatchResultLabel.style.color = new Color(1f, 0.25f, 0.2f);
+                        break;
+                }
             }
 
             if (m_MatchResultPointsLabel != null)

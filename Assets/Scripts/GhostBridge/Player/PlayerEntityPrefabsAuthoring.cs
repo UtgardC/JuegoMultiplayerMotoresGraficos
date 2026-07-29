@@ -5,15 +5,13 @@ using UnityEngine;
 public class PlayerEntityPrefabsAuthoring : MonoBehaviour
 {
     [field: SerializeField] public GhostAuthoringComponent ClientInputEntityPrefab { get; private set; }
-    [field: SerializeField] public GhostAuthoringComponent PlayerRifleEntityPrefab { get; private set; }
-    [field: SerializeField] public GhostAuthoringComponent PlayerShotgunEntityPrefab { get; private set; }
+    [field: SerializeField] public GhostAuthoringComponent PlayerEntityPrefab { get; private set; }
 }
 
 public struct PlayerEntityPrefabs : IComponentData
 {
     public Entity ClientInputEntityPrefab;
-    public Entity PlayerRifleEntityPrefab;
-    public Entity PlayerShotgunEntityPrefab;
+    public Entity PlayerEntityPrefab;
 }
 
 public class PlayerEntityPrefabsBaker : Baker<PlayerEntityPrefabsAuthoring>
@@ -29,13 +27,9 @@ public class PlayerEntityPrefabsBaker : Baker<PlayerEntityPrefabsAuthoring>
         AddComponent(playerPrefabsEntity, new PlayerEntityPrefabs
         {
             ClientInputEntityPrefab = GetEntity(authoring.ClientInputEntityPrefab.gameObject, TransformUsageFlags.None),
-            PlayerRifleEntityPrefab = 
-                authoring.PlayerRifleEntityPrefab != null ?
-                    GetEntity(authoring.PlayerRifleEntityPrefab.gameObject, TransformUsageFlags.None) 
-                    : Entity.Null,
-            PlayerShotgunEntityPrefab = 
-                authoring.PlayerShotgunEntityPrefab !=null ? 
-                    GetEntity(authoring.PlayerShotgunEntityPrefab.gameObject, TransformUsageFlags.None) 
+            PlayerEntityPrefab =
+                authoring.PlayerEntityPrefab != null ?
+                    GetEntity(authoring.PlayerEntityPrefab.gameObject, TransformUsageFlags.None)
                     : Entity.Null
         });
     }

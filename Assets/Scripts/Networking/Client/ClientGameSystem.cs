@@ -59,7 +59,6 @@ namespace Unity.MP_FPS
 
             var clientJoinRequestRpc = new ClientJoinRequestRpc();
             clientJoinRequestRpc.PlayerName.CopyFromTruncated(playerName);
-            clientJoinRequestRpc.CharacterIndex = GameSettings.Instance.PlayerCharacter;
             state.EntityManager.SetComponentData(joinRequestEntity, clientJoinRequestRpc);
             state.EntityManager.AddComponentData(clientEntity, new NetworkStreamInGame());
         }

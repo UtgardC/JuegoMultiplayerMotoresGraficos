@@ -9,29 +9,15 @@ public class PredictedPlayerControllerConstsAuthoring : MonoBehaviour
     [field: SerializeField, Tooltip("Walk speed of the character in m/s")]
     public float WalkSpeed { get; private set; } = 2.35f;
 
-    [field: SerializeField, Tooltip("Sprint speed of the character in m/s")]
-    public float SprintSpeed { get; private set; } = 4.7f;
-
     [field: Header("Player Rotation Smoothing Times")]
     [field: SerializeField, Tooltip("How fast the character turns to face movement direction while walking")]
     public float WalkRotationSmoothTime { get; private set; } = 0.2f;
 
     [field: SerializeField] public float WalkAnimationMotionScale { get; private set; } = 0.4f;
 
-    [field: SerializeField, Tooltip("How fast the character turns to face movement direction while sprinting")]
-    public float SprintRotationSmoothTime { get; private set; } = 0f;
-
     [field: Header("Player Speed Change Rates")]
     [field: SerializeField, Tooltip("Acceleration and deceleration while walking")]
     public float WalkSpeedChangeRate { get; private set; } = 10.0f;
-
-    [field: SerializeField, Tooltip("Acceleration and deceleration while sprinting")]
-    public float SprintSpeedChangeRate { get; private set; } = 10f;
-
-    [field: SerializeField, Tooltip("Multiplier to player target speed during the landing animation timeout when sprinting")]
-    public float SprintLandingSpeedMultiplier { get; private set; } = 0.6f;
-
-    [field: SerializeField] public float SprintAnimationMotionScale { get; private set; } = 0.1f;
 
     [field: Space(10)]
     [field: Header("Player Jumping and Gravity")]
@@ -42,15 +28,15 @@ public class PredictedPlayerControllerConstsAuthoring : MonoBehaviour
     public float DoubleJumpHeight { get; private set; } = 1.0f;
 
     [field: Space(10)]
-    [field: Header("Player Dodge")]
-    [field: SerializeField, Tooltip("Horizontal speed applied during a dodge in m/s")]
-    public float DodgeSpeed { get; private set; } = 14f;
+    [field: Header("Player Dash")]
+    [field: SerializeField, Tooltip("Horizontal speed applied during a dash in m/s")]
+    public float DashSpeed { get; private set; } = 14f;
 
-    [field: SerializeField, Tooltip("Duration of the fixed dodge impulse before momentum recovery")]
-    public float DodgeDuration { get; private set; } = 0.18f;
+    [field: SerializeField, Tooltip("Duration of the fixed dash impulse before momentum recovery")]
+    public float DashDuration { get; private set; } = 0.18f;
 
-    [field: SerializeField, Tooltip("Vertical speed added when a dodge begins; lower than the jump speed")]
-    public float DodgeUpwardSpeed { get; private set; } = 3f;
+    [field: SerializeField, Tooltip("Vertical speed applied when a dash begins; lower than the jump speed")]
+    public float DashUpwardSpeed { get; private set; } = 3f;
 
     [field: Space(10)]
     [field: Header("Player Gravity")]
@@ -101,9 +87,9 @@ public class PredictedPlayerControllerConstsBaker : Baker<PredictedPlayerControl
             {
                 JumpHeight = authoring.JumpHeight,
                 DoubleJumpHeight = math.max(0f, authoring.DoubleJumpHeight),
-                DodgeSpeed = math.max(0f, authoring.DodgeSpeed),
-                DodgeDuration = math.max(authoring.DodgeDuration, math.EPSILON),
-                DodgeUpwardSpeed = math.max(0f, authoring.DodgeUpwardSpeed),
+                DashSpeed = math.max(0f, authoring.DashSpeed),
+                DashDuration = math.max(authoring.DashDuration, math.EPSILON),
+                DashUpwardSpeed = math.max(0f, authoring.DashUpwardSpeed),
                 Gravity = authoring.Gravity,
                 StandingFallSpeed = authoring.StandingFallSpeed,
                 JumpTimeout = math.max(authoring.JumpTimeout, math.EPSILON), //set a minimum delay to force the jump timeout to wait 1 frame
@@ -122,15 +108,6 @@ public class PredictedPlayerControllerConstsBaker : Baker<PredictedPlayerControl
                     SpeedChangeRate = authoring.WalkSpeedChangeRate,
                     LandingSpeedMult = 1f,
                     AnimationMotionScale = authoring.WalkAnimationMotionScale,
-                },
-
-                Sprint = new FirstPersonController.ControllerConsts.StateConsts
-                {
-                    Speed = authoring.SprintSpeed,
-                    RotationSmoothTime = authoring.SprintRotationSmoothTime,
-                    SpeedChangeRate = authoring.SprintSpeedChangeRate,
-                    LandingSpeedMult = authoring.SprintLandingSpeedMultiplier,
-                    AnimationMotionScale = authoring.SprintAnimationMotionScale,
                 },
             }
         });

@@ -212,9 +212,8 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                         var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(predictedPlayer.ValueRO.EquippedWeaponID);
                         if (weaponData != null)
                         {
-                            bool isSprinting = FirstPersonController.IsSprintActive(predictedPlayer.ValueRO.ControllerState, input);
-                            bool wantsToReload = !isSprinting && input.Reload;
-                            bool wantsToShoot = !isSprinting && input.Shoot;
+                            bool wantsToReload = input.Reload;
+                            bool wantsToShoot = input.Shoot;
                             bool mustReload = wantsToShoot && predictedPlayer.ValueRO.CurrentAmmo <= 0;
 
                             if ((wantsToReload || mustReload) &&

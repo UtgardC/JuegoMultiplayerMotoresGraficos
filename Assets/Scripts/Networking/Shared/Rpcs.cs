@@ -10,7 +10,6 @@ namespace Unity.MP_FPS
     public struct ClientJoinRequestRpc : IRpcCommand
     {
         public FixedString64Bytes PlayerName;
-        public int CharacterIndex;
     }
 
     /// <summary>
@@ -18,5 +17,14 @@ namespace Unity.MP_FPS
     /// </summary>
     public struct ClientRequestRespawnRpc : IRpcCommand
     {
+    }
+
+    /// <summary>
+    /// Requests an authoritative rematch-vote state change. The server derives
+    /// the player identity from the RPC source connection; clients do not send it.
+    /// </summary>
+    public struct ClientSetRematchVoteRpc : IRpcCommand
+    {
+        public byte WantsRematch;
     }
 }

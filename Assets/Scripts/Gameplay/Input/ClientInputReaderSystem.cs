@@ -9,35 +9,41 @@ using UnityEngine;
 [UpdateInGroup(typeof(GhostInputSystemGroup))]
 public partial class ClientInputReaderSystem : SystemBase
 {
-    private const float k_DodgeDirectionThreshold = 0.6f;
-    private const double k_DodgeDoubleTapWindow = 0.28d;
+    private const float k_DashDirectionThreshold = 0.6f;
+    private const double k_DashInputBufferWindow = 0.10d;
 
     private float2 _accumulatedLook;
 
-    private bool _forwardPressed;
-    private bool _backPressed;
-    private bool _leftPressed;
-    private bool _rightPressed;
-    private double _lastForwardTapTime = double.NegativeInfinity;
-    private double _lastBackTapTime = double.NegativeInfinity;
-    private double _lastLeftTapTime = double.NegativeInfinity;
-    private double _lastRightTapTime = double.NegativeInfinity;
+    private bool _dashButtonWasPressed;
+    private bool _dashPending;
+    private double _dashBufferExpiresAt = double.NegativeInfinity;
+    private float2 _pendingDashDirection;
 
     private Entity _lastKnownPlayerEntity = Entity.Null;
 
     protected override void OnUpdate()
     {
-        if (LeaderboardManager.IsMatchFinishedInWorld(World))
+        bool matchFinished = LeaderboardManager.IsMatchFinishedInWorld(World);
+        bool pauseMenuOpen = GameSettings.Instance != null &&
+                             GameSettings.Instance.IsPauseMenuOpen;
+        if (matchFinished || pauseMenuOpen)
         {
-            // Keep sending neutral commands so NetCode remains alive while gameplay is paused.
+            // Keep the replicated look angle while neutralizing movement and actions.
+            // Sending a fully default input would rotate the controller back toward
+            // yaw/pitch zero instead of holding the camera still.
+            var neutralInput = new PlayerInput
+            {
+                LookYawPitchDegrees = _accumulatedLook
+            };
+
             foreach (var (input, movementInput) in
                      SystemAPI.Query<RefRW<ClientInput>, RefRW<ClientMovementInput>>())
             {
-                input.ValueRW = default;
-                movementInput.ValueRW = default;
+                input.ValueRW.SetInput(0, neutralInput);
+                movementInput.ValueRW.SetInput(0, neutralInput);
             }
 
-            ResetDodgeTapState();
+            ResetDashInputState();
             return;
         }
 
@@ -69,7 +75,7 @@ public partial class ClientInputReaderSystem : SystemBase
 
                 // RESET LOOK: Yaw to face center, Pitch to 0 (Horizontal)
                 _accumulatedLook = new float2(math.degrees(yawRadians), 0f);
-                ResetDodgeTapState();
+                ResetDashInputState();
 
                 // Update tracker so we don't reset again while this character is alive
                 _lastKnownPlayerEntity = currentLocalPlayer;
@@ -81,7 +87,7 @@ public partial class ClientInputReaderSystem : SystemBase
             // Reset the tracker so the *next* spawn triggers the logic.
             if (_lastKnownPlayerEntity != Entity.Null)
             {
-                ResetDodgeTapState();
+                ResetDashInputState();
             }
 
             _lastKnownPlayerEntity = Entity.Null;
@@ -100,17 +106,16 @@ public partial class ClientInputReaderSystem : SystemBase
 
                 var playerInput = new PlayerInput();
 
-                ProcessGameplayInput(controls, ref playerInput);
-
                 // movement
                 float2 moveVector = controls.Player.Move.ReadValue<Vector2>();
                 playerInput.MoveInput = moveVector;
 
-                float2 dodgeDirection = ReadDodgeDirection(moveVector);
-                if (math.lengthsq(dodgeDirection) > 0f)
+                ProcessGameplayInput(controls, ref playerInput);
+
+                if (TryReadDashDirection(controls, moveVector, out float2 dashDirection))
                 {
-                    playerInput.DodgeDirection = dodgeDirection;
-                    playerInput.SetFlag(PlayerInput.InputFlag.Dodge, true);
+                    playerInput.DashDirection = dashDirection;
+                    playerInput.SetFlag(PlayerInput.InputFlag.Dash, true);
                 }
 
                 var addedDelta = (float2)controls.Player.LookDelta.ReadValue<Vector2>();
@@ -133,6 +138,7 @@ public partial class ClientInputReaderSystem : SystemBase
             }
             else
             {
+                ResetDashInputState();
                 Debug.LogWarning($"[ClientInputReaderSystem] Input user is invalid");
             }
         }
@@ -142,59 +148,68 @@ public partial class ClientInputReaderSystem : SystemBase
     {
         playerInput.SetFlag(PlayerInput.InputFlag.Jump, controls.Player.Jump.triggered);
         playerInput.SetFlag(PlayerInput.InputFlag.Shoot, controls.FPS.ShootSingle.IsPressed());
-        playerInput.SetFlag(PlayerInput.InputFlag.Sprint, controls.Player.Sprint.IsPressed());
         playerInput.SetFlag(PlayerInput.InputFlag.Reload, controls.FPS.Reload.triggered);
     }
 
-    private float2 ReadDodgeDirection(in float2 moveInput)
+    private bool TryReadDashDirection(in InputSystem_Actions controls, in float2 moveInput,
+        out float2 dashDirection)
     {
         double now = UnityEngine.Time.unscaledTimeAsDouble;
-        float2 dodgeDirection = float2.zero;
-        int completedTapCount = 0;
+        bool dashButtonIsPressed = controls.Player.Dash.IsPressed();
+        bool dashPressedThisUpdate = dashButtonIsPressed && !_dashButtonWasPressed;
+        _dashButtonWasPressed = dashButtonIsPressed;
 
-        UpdateDirectionalTap(moveInput.y >= k_DodgeDirectionThreshold, ref _forwardPressed,
-            ref _lastForwardTapTime, now, new float2(0f, 1f), ref dodgeDirection, ref completedTapCount);
-        UpdateDirectionalTap(moveInput.y <= -k_DodgeDirectionThreshold, ref _backPressed,
-            ref _lastBackTapTime, now, new float2(0f, -1f), ref dodgeDirection, ref completedTapCount);
-        UpdateDirectionalTap(moveInput.x <= -k_DodgeDirectionThreshold, ref _leftPressed,
-            ref _lastLeftTapTime, now, new float2(-1f, 0f), ref dodgeDirection, ref completedTapCount);
-        UpdateDirectionalTap(moveInput.x >= k_DodgeDirectionThreshold, ref _rightPressed,
-            ref _lastRightTapTime, now, new float2(1f, 0f), ref dodgeDirection, ref completedTapCount);
-
-        // Reject ambiguous frames entirely. A dodge only exists when exactly one
-        // cardinal key completes its own double tap.
-        return completedTapCount == 1 ? dodgeDirection : float2.zero;
-    }
-
-    private static void UpdateDirectionalTap(bool isPressed, ref bool wasPressed, ref double lastTapTime,
-        double now, in float2 direction, ref float2 dodgeDirection, ref int completedTapCount)
-    {
-        if (isPressed && !wasPressed)
+        if (dashPressedThisUpdate)
         {
-            if (now - lastTapTime <= k_DodgeDoubleTapWindow)
-            {
-                dodgeDirection = direction;
-                completedTapCount++;
-                lastTapTime = double.NegativeInfinity;
-            }
-            else
-            {
-                lastTapTime = now;
-            }
+            _dashPending = true;
+            _dashBufferExpiresAt = now + k_DashInputBufferWindow;
+            _pendingDashDirection = float2.zero;
         }
 
-        wasPressed = isPressed;
+        dashDirection = float2.zero;
+        if (!_dashPending)
+        {
+            return false;
+        }
+
+        float2 currentDirection = QuantizeDashDirection(moveInput);
+        if (math.lengthsq(currentDirection) > 0f)
+        {
+            _pendingDashDirection = currentDirection;
+        }
+
+        bool hasDiagonalDirection = _pendingDashDirection.x != 0f && _pendingDashDirection.y != 0f;
+        if (!hasDiagonalDirection && now < _dashBufferExpiresAt)
+        {
+            return false;
+        }
+
+        _dashPending = false;
+        _dashBufferExpiresAt = double.NegativeInfinity;
+
+        if (math.lengthsq(_pendingDashDirection) <= 0f)
+        {
+            _pendingDashDirection = float2.zero;
+            return false;
+        }
+
+        dashDirection = math.normalizesafe(_pendingDashDirection);
+        _pendingDashDirection = float2.zero;
+        return true;
     }
 
-    private void ResetDodgeTapState()
+    private static float2 QuantizeDashDirection(in float2 moveInput)
     {
-        _forwardPressed = false;
-        _backPressed = false;
-        _leftPressed = false;
-        _rightPressed = false;
-        _lastForwardTapTime = double.NegativeInfinity;
-        _lastBackTapTime = double.NegativeInfinity;
-        _lastLeftTapTime = double.NegativeInfinity;
-        _lastRightTapTime = double.NegativeInfinity;
+        float x = math.abs(moveInput.x) >= k_DashDirectionThreshold ? math.sign(moveInput.x) : 0f;
+        float y = math.abs(moveInput.y) >= k_DashDirectionThreshold ? math.sign(moveInput.y) : 0f;
+        return new float2(x, y);
+    }
+
+    private void ResetDashInputState()
+    {
+        _dashButtonWasPressed = false;
+        _dashPending = false;
+        _dashBufferExpiresAt = double.NegativeInfinity;
+        _pendingDashDirection = float2.zero;
     }
 }

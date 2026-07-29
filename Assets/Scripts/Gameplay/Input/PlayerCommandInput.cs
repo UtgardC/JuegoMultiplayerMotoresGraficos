@@ -8,22 +8,20 @@ public struct PlayerInput
     {
         Jump = 1 << 0,
         Shoot = 1 << 1,
-        Sprint = 1 << 2,
-        Reload = 1 << 3,
-        Dodge = 1 << 4
+        Dash = 1 << 2,
+        Reload = 1 << 3
     }
 
     public float2 MoveInput;
     public float2 LookYawPitchDegrees;
-    public float2 DodgeDirection;
+    public float2 DashDirection;
 
     public uint InputFlags; // 4 (16)
 
     public bool Jump => (InputFlags & (uint)InputFlag.Jump) != 0;
     public bool Shoot => (InputFlags & (uint)InputFlag.Shoot) != 0;
-    public bool Sprint => (InputFlags & (uint)InputFlag.Sprint) != 0;
+    public bool Dash => (InputFlags & (uint)InputFlag.Dash) != 0;
     public bool Reload => (InputFlags & (uint)InputFlag.Reload) != 0;
-    public bool Dodge => (InputFlags & (uint)InputFlag.Dodge) != 0;
 
     public void SetFlag(InputFlag flag, bool set)
     {
@@ -39,11 +37,11 @@ public struct PlayerInput
 
     public void UpdateFrom(in PlayerInput input)
     {
-        // Dodge is an edge-triggered input, so preserve the direction belonging to
+        // Dash is an edge-triggered input, so preserve the direction belonging to
         // the trigger when several rendered frames are accumulated into one tick.
-        if (input.Dodge)
+        if (input.Dash)
         {
-            DodgeDirection = input.DodgeDirection;
+            DashDirection = input.DashDirection;
         }
 
         InputFlags |= input.InputFlags;

@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
+using Gameplay.Leaderboard;
 
 namespace Unity.MP_FPS
 {
@@ -13,12 +14,10 @@ namespace Unity.MP_FPS
         {
             public const string ResumeButton = "ResumeButton";
             public const string MainMenuButton = "MainMenuButton";
-            public const string QuitButton = "QuitButton";
         }
 
         Button m_ResumeButton;
         Button m_MainMenuButton;
-        Button m_QuitButton;
 
         void OnEnable()
         {
@@ -38,9 +37,6 @@ namespace Unity.MP_FPS
             m_MainMenuButton = root.Q<Button>(UIElementNames.MainMenuButton);
             m_MainMenuButton.clicked += OnMainMenuPressed;
             m_MainMenuButton.SetEnabled(GameManager.CanUseMainMenu);
-
-            m_QuitButton = root.Q<Button>(UIElementNames.QuitButton);
-            m_QuitButton.clicked += OnQuitPressed;
         }
 
         void OnDisable()
@@ -48,11 +44,25 @@ namespace Unity.MP_FPS
             GameInput.Actions.UI.TogglePauseMenu.performed -= TogglePauseMenuVisibility;
             m_ResumeButton.clicked -= OnResumePressed;
             m_MainMenuButton.clicked -= OnMainMenuPressed;
-            m_QuitButton.clicked -= OnQuitPressed;
+        }
+
+        void LateUpdate()
+        {
+            if (GameSettings.Instance.IsPauseMenuOpen &&
+                IsPauseBlocked(out bool keepCursorVisible))
+            {
+                ClosePauseForMatchTransition(keepCursorVisible);
+            }
         }
 
         void TogglePauseMenuVisibility(InputAction.CallbackContext obj)
         {
+            if (IsPauseBlocked(out bool keepCursorVisible))
+            {
+                ClosePauseForMatchTransition(keepCursorVisible);
+                return;
+            }
+
             EventSystem.current.SetSelectedGameObject(transform.parent.GetComponentInChildren<PanelRaycaster>().gameObject);
             GameSettings.Instance.IsPauseMenuOpen = !GameSettings.Instance.IsPauseMenuOpen;
         }
@@ -65,6 +75,28 @@ namespace Unity.MP_FPS
             Utils.SetCursorVisible(true);            
         }
 
-        static void OnQuitPressed() => GameManager.Instance.QuitAsync();
+        static bool IsPauseBlocked(out bool keepCursorVisible)
+        {
+            keepCursorVisible = false;
+            LeaderboardManager leaderboard = LeaderboardManager.ClientInstance;
+            if (leaderboard == null)
+            {
+                return false;
+            }
+
+            if (leaderboard.IsMatchFinished)
+            {
+                keepCursorVisible = true;
+                return true;
+            }
+
+            return leaderboard.IsMatchRestarting;
+        }
+
+        static void ClosePauseForMatchTransition(bool keepCursorVisible)
+        {
+            GameSettings.Instance.IsPauseMenuOpen = false;
+            Utils.SetCursorVisible(keepCursorVisible);
+        }
     }
 }

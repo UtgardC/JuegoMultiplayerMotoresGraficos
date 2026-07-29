@@ -1,0 +1,1609 @@
+# Plan de tareas por bloques — Arena FPS FFA
+
+Fecha: 24 de julio de 2026  
+Documento base: `AUDITORIA_Y_DISENO_FFA.md`  
+Proyecto auditado: `C:\Users\Usuario\Documents\PRODUCCIONES\NuevoJuegoMultiplayer`  
+Estado: planificación y seguimiento de implementación por bloques
+
+## 1. Objetivo del plan
+
+Transformar progresivamente la plantilla Multiplayer FPS en un FFA de arena personalizado sin realizar una reescritura masiva ni mezclar varios contratos de red en un mismo cambio.
+
+El orden prioriza:
+
+1. Estabilizar movimiento, caída y audio.
+2. Unificar el jugador y la conexión directa.
+3. Consolidar reglas de partida, score y fin de juego.
+4. Construir el arsenal por slots.
+5. Agregar pickups y ampliar el combate.
+6. Dejar proyectiles especiales, cosmética y limpieza agresiva para el final.
+
+No se agregarán tests automatizados. Cada bloque incluye una validación manual proporcional a su riesgo.
+
+### 1.1 Registro de ejecución
+
+#### MOV-001 — Caída larga detenida con estado `Falling`
+
+**Fecha:** 24 de julio de 2026.
+
+**Bloques relacionados:** F0.1, F1.1 y sub-bloque F1.5a.
+
+**Estado:** corrección validada manualmente.
+
+La telemetría F1.1 permitió reproducir el defecto. Durante una caída larga, el servidor registró simultáneamente:
+
+```text
+state=Falling
+grounded=False
+collisionFlags=Below
+requestedMove=(0, negativo, 0)
+appliedMove=(0, 0, 0)
+```
+
+La velocidad continuaba acumulándose aproximadamente desde `-44` hasta `-166` mientras el desplazamiento permanecía bloqueado. El cliente alternaba repetidamente entre `Falling` y `Standing`.
+
+La investigación encontró dos desacuerdos:
+
+1. `CharacterController.Move` ya había informado una colisión inferior, pero el spherecast de `UpdateGround` podía fallar después de un desplazamiento vertical grande.
+2. Los GameObjects de simulación `ServerPlayer` y `ClientPlayer` coexistían en la misma escena física, sus capas podían colisionar y ningún consumidor utilizaba el método existente `SetExcludeLayers`.
+
+La corrección F1.5a:
+
+- Excluye `ClientPlayer` del `CharacterController` de servidor y `ServerPlayer` del controlador de cliente.
+- Captura el contacto producido durante `CharacterController.Move`.
+- Solo acepta `CollisionFlags.Below` como suelo cuando el contacto pertenece a `GroundLayers`, supera el filtro de rol cliente/servidor y posee una normal ascendente.
+- Conserva el spherecast como segunda fuente de grounded.
+- Registra `groundSource=probe`, `move` o `probe+move` para la verificación.
+
+La repetición manual confirmó que el jugador vuelve a acelerar durante toda la caída y aterriza sin quedar físicamente detenido mientras el estado continúa en `Falling`. El log posterior tampoco muestra el patrón anterior del servidor con `collisionFlags=Below`, `grounded=False` y `appliedMove=0` durante varios segundos.
+
+F1.5 no se considera completado todavía: con MOV-001 validado, quedan pendientes la geometría del probe, normal mínima caminable y el cierre de F1.6/F1.7.
+
+#### PLAYER-001 — Igualación temporal de movilidad entre clases
+
+**Fecha:** 24 de julio de 2026.
+
+**Bloque relacionado:** F2.1.
+
+**Estado:** cerrado sin validación A/B; reemplazado por el corte directo PLAYER-002.
+
+La comparación de los prefabs Rifle y Shotgun confirmó que ya compartían configuración de `CharacterController`, gravedad, velocidad terminal, salto, doble salto, dash y detección de suelo. La única diferencia de movilidad era `SprintSpeed`: Rifle usaba `10` y Shotgun `12`.
+
+Se adoptó temporalmente el valor `10` de Rifle como base canónica y se aplicó también a Shotgun. No se modificaron modelos, armas, animaciones, identificadores de ghost ni puntos de disparo. Tampoco se retiró todavía la selección de clase: conservarla durante esta prueba permite comprobar que ambas opciones producen la misma movilidad antes de cortar una de las rutas.
+
+La desactivación del sprint pertenece a F3.2; adelantarla aquí mezclaría dos contratos observables.
+
+#### PLAYER-002 — Jugador único y retiro de la clase Shotgun
+
+**Fecha:** 24 de julio de 2026.
+
+**Bloques relacionados:** F2.2, F2.3, F2.4 y F2.5.
+
+**Estado:** validado manualmente en Unity y conexión directa 2P.
+
+Por decisión de alcance, se omitió la prueba A/B de PLAYER-001 y se realizó el corte completo a un jugador de gameplay:
+
+- `ArmaturePlayer_Rifle` queda como prefab canónico temporal para todos los jugadores.
+- El servidor ya no recibe ni consulta un índice de clase; join y respawn siempre instancian el mismo prefab.
+- `CharacterIndex` fue retirado del RPC y del estado persistente de la conexión.
+- `PlayerCharacter` y su `PlayerPrefs` fueron retirados de `GameSettings`.
+- El selector Rifle/Shotgun fue retirado del UXML y de su binding en `MainMenu`.
+- El authoring, la SubScene, la colección de ghosts y Addressables conservan una sola referencia de jugador.
+- Se eliminó `ArmaturePlayer_Shotgun.prefab` como clase jugable.
+
+Los datos, audio, VFX, modelos y animaciones de la escopeta se conservan porque pueden reutilizarse cuando el arma sea incorporada al arsenal por slots. El prefab canónico continúa temporalmente con el arma e ID que ya utilizaba Rifle; cambiar el arma inicial por la pistola corresponde a F7.
+
+Mapa mínimo del prefab canónico:
+
+- La raíz `ArmaturePlayer_Rifle` contiene ghost, `CharacterController`, movimiento, estado de jugador y referencias de presentación.
+- `ViewPoint` es el objetivo de cámara y contiene `ShotOrigin`, usado por la lógica actual de disparo.
+- `Armature_1P` es la presentación del dueño local y conserva el fusil temporal y `VisualShotOrigin1P`.
+- `Armature_3P` es la presentación visible para otros jugadores y conserva `VisualShotOrigin3P`.
+- `OwnerVisuals` y `OtherPlayerVisuals` seleccionan cuál de las dos presentaciones se activa según el dueño del ghost.
+
+La validación confirmó que el selector dejó de aparecer y que host y cliente pudieron conectarse y generar el mismo jugador. Durante la prueba se detectó el defecto visual MOV-002, independiente de la selección de clase.
+
+#### MOV-002 — Animación aérea persistente tras doble salto desde caída larga
+
+**Fecha:** 24 de julio de 2026.
+
+**Estado:** validado manualmente el 27 de julio de 2026.
+
+**Secuencia:** caída larga → activar doble salto cuando el Animator ya está en `JumpLoop` → aterrizar.
+
+La telemetría confirmó que la simulación pasaba correctamente de `Falling` a `Jumping`, regresaba a `Falling` y finalmente aterrizaba en `Standing`. El problema era exclusivamente visual:
+
+1. El doble salto emitía un nuevo trigger `Jump`.
+2. Los Animator Controllers 1P y 3P no tenían una transición `JumpLoop → JumpStart`.
+3. Por ello, el trigger permanecía sin consumir.
+4. `Land` llevaba correctamente a `JumpLand`, pero al regresar a locomoción el trigger `Jump` pendiente volvía a iniciar `JumpStart → JumpLoop`, ya sin un futuro evento de aterrizaje que permitiera salir.
+
+La corrección agrega `JumpLoop → JumpStart` condicionada por `Jump` en ambos Animator Controllers. Así el doble salto reinicia y consume inmediatamente su animación. Como defensa adicional, el manejo de `Land` limpia cualquier trigger `Jump` todavía pendiente antes de emitir el aterrizaje.
+
+El dash no presentaba el defecto porque cambia el estado físico a `Jumping` sin generar `JumpTriggered`.
+
+La validación posterior confirmó que, tras una caída larga, activar el doble salto y aterrizar ya devuelve correctamente la presentación del jugador a locomoción.
+
+#### NET-UI-001 — Aviso de ingreso duplicado en el host
+
+**Fecha:** 27 de julio de 2026.
+
+**Estado:** corrección implementada; pendiente de validación manual Direct 2P.
+
+El servidor enviaba `PlayerJoinedEntryRpc` a todos los clientes y además llamaba directamente al `ActionFeed`. Como el host también posee un mundo cliente, su interfaz recibía ambas rutas y mostraba dos veces `<jugador> has joined`.
+
+La corrección conserva una única autoridad de presentación: el servidor solo difunde el RPC y cada mundo cliente lo consume una vez. Se retiró también la llamada local equivalente del kill feed, que tenía el mismo riesgo de duplicación en el host.
+
+#### DASH-001 — Migración completa de sprint/doble tap a dash con `Shift`
+
+**Fecha:** 27 de julio de 2026.
+
+**Estado:** comportamiento base validado manualmente el 27 de julio de 2026; prueba de latencia `V4` diferida.
+
+Los seis pasos se implementaron como un único corte vertical porque el nombre de la acción, el comando de red, la predicción y el controlador forman un contrato que debe compilar en conjunto:
+
+- `Shift` genera una solicitud por flanco; mantenerlo pulsado no repite el dash.
+- Una ventana de composición de `0,10 s` acepta dirección→`Shift`, `Shift`→dirección y la segunda tecla necesaria para una diagonal.
+- Si ambas componentes ya están presentes, el dash diagonal se ejecuta inmediatamente; una cardinal espera el final de la ventana breve.
+- Las ocho direcciones se cuantizan y normalizan, por lo que una diagonal no obtiene distancia adicional.
+- El impulso fija su dirección al comenzar, cancela la velocidad vertical previa y aplica un impulso vertical leve.
+- Solo existe una carga aérea; tocar suelo o usar una plataforma de impulso la restaura.
+- Se retiraron sprint, doble tap y sus estados/configuración. Disparar y recargar ya no dependen de una condición de sprint inexistente.
+
+#### JUMPPAD-001 — Dirección 3D configurable y lanzamiento completo
+
+**Fecha:** 27 de julio de 2026.
+
+**Estado:** dirección configurable validada; la primera prueba de lanzamiento angular detectó pérdida prematura de momento horizontal, corregida en JUMPPAD-002. La recarga de habilidades sigue pendiente de comprobación dirigida.
+
+La auditoría confirmó que las plataformas son `MonoBehaviour` de escena consultados por la misma ruta de controlador en predicción y servidor; no existe un baker ECS que deba duplicar la configuración.
+
+- El prefab incorpora un hijo `LaunchDirection`. Su eje Y verde define la dirección y puede rotarse sin inclinar el collider de la plataforma.
+- Al seleccionar la plataforma se dibuja una flecha cian que permite revisar visualmente el vector.
+- `Launch Speed` sigue siendo una magnitud independiente y el vector final es dirección normalizada × velocidad.
+- Al activar la plataforma se reemplazan tanto la velocidad horizontal como la vertical del jugador.
+- Se conserva la protección de una activación por entrada al trigger.
+- El mismo evento restaura doble salto y dash, y cancela cualquier dash que todavía estuviera activo.
+- La configuración por defecto continúa siendo vertical y conserva la velocidad `30` del prefab existente.
+
+#### JUMPPAD-002 — Persistencia del momento horizontal
+
+**Fecha:** 27 de julio de 2026.
+
+**Estado:** validado manualmente el 27 de julio de 2026.
+
+La dirección y la magnitud del vector se calculaban correctamente, pero sus componentes seguían dos rutas distintas:
+
+- La componente vertical se almacenaba en `JumpFallSpeed` y permanecía durante toda la trayectoria.
+- La componente horizontal se almacenaba en `MovementRequest`; en el siguiente tick, la aceleración normal la interpolaba inmediatamente hacia la velocidad de caminar.
+
+La corrección marca el momento horizontal del jump pad dentro del `StateFlags` ya existente y conserva esa velocidad mientras el jugador está en el aire. El estado termina al tocar suelo o al ejecutar un dash, que reemplaza explícitamente la trayectoria. Las plataformas exclusivamente verticales no bloquean el control horizontal normal.
+
+La validación confirmó que la trayectoria angular mantiene su momento hasta aterrizar y que un dash puede reemplazarla de forma intencional.
+
+#### MATCH-CONFIG-001 — Contrato replicado de configuración de partida
+
+**Fecha:** 27 de julio de 2026.
+
+**Bloque relacionado:** F4.1.
+
+**Estado:** validado manualmente el 27 de julio de 2026 en conexión Direct 2P.
+
+El ghost autoritativo del leaderboard incorpora `ServerMatchConfig`, con tres valores escritos y validados por el servidor:
+
+- `DurationSeconds`, con default de 300 s y mínimo de 1 s.
+- `RespawnDelaySeconds`, con default de 5 s y mínimo de 0 s.
+- `MaxPlayers`, con default y techo de 8, y mínimo de 2.
+
+Los tres campos se replican a los clientes. Servidor y cliente registran una única línea `[MatchConfig]` al publicar o recibir el contrato, lo que permite comprobar este bloque sin anticipar los siguientes. La prueba Direct confirmó en consola la publicación del servidor y la recepción del cliente con los valores `300 / 5 / 8`.
+
+El máximo de 8 se incorporó posteriormente a sesiones, reservas de red y aceptación de jugadores mediante F4.7.
+
+#### MATCH-CLOCK-001 — Reloj alimentado por `ServerMatchConfig`
+
+**Fecha:** 27 de julio de 2026.
+
+**Bloque relacionado:** F4.2.
+
+**Estado:** validado manualmente el 27 de julio de 2026 con una duración abreviada.
+
+Al inicializarse, el servidor publica el contrato validado y usa inmediatamente su `DurationSeconds` para el estado de espera. Cuando entra el primer jugador, el inicio de partida vuelve a leer ese componente autoritativo y reinicia el reloj con la duración configurada.
+
+El cliente utiliza la duración replicada como presentación provisional hasta recibir el primer `MatchState`; desde entonces conserva la interpolación y sincronización existentes. El campo serializado del prefab queda limitado a producir el valor inicial del contrato y ya no es consultado directamente por el reloj.
+
+La validación confirmó que modificar `Match Duration Seconds` cambia el inicio del reloj y que la partida finaliza correctamente al alcanzar cero.
+
+#### RESPAWN-CONFIG-001 — Respawn alimentado por `ServerMatchConfig`
+
+**Fecha:** 27 de julio de 2026.
+
+**Bloque relacionado:** F4.3.
+
+**Estado:** validado manualmente el 28 de julio de 2026 con valores distintos del default.
+
+Al detectar una muerte, el servidor crea `PendingRespawn` con el `RespawnDelaySeconds` del contrato autoritativo en lugar de usar `5f`. El log de muerte incluye ahora la duración elegida para facilitar la comprobación.
+
+La pantalla de respawn elimina su constante independiente y obtiene el mismo valor desde el leaderboard del mundo cliente. Si el contrato aún no estuviera disponible, ambos lados conservan `5 s` únicamente como fallback defensivo.
+
+La validación confirmó que modificar `Respawn Delay Seconds` cambia de forma consistente la cuenta de la UI y el momento efectivo de reaparición.
+
+#### DIRECT-HOST-UI-001 — Duración seleccionable al iniciar como host Direct
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F4.4.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+El popup de host conserva el puerto y presenta un `RadioButtonGroup` con `2`, `5` y `10` minutos. Tanto el botón del menú como el título y la confirmación del popup usan explícitamente la terminología `Direct Host`, acompañada por una explicación breve sobre red local o virtual.
+
+La selección se persiste como preferencia de interfaz, pero solo se confirma como override de partida después de aceptar correctamente el popup. Cancelar o iniciar otro tipo de conexión limpia el override. Al crear el mundo servidor, el leaderboard consume ese valor y lo valida antes de publicar `ServerMatchConfig`; el campo del prefab continúa siendo el fallback para arranques sin menú.
+
+La consola registra `[DirectHost][MatchConfig]` al confirmar y los mensajes `[MatchConfig]` existentes permiten comprobar que el valor elegido llegó como `120`, `300` o `600` segundos.
+
+La validación confirmó que las opciones modifican correctamente la duración real, y que `Cancel` vuelve al menú sin iniciar la carga.
+
+#### DIRECT-MENU-001 — Navegación principal exclusivamente Direct
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F4.6, adelantado por decisión de alcance.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+El menú principal elimina el selector `Relay / Direct`, el nombre de sesión y `Create or Join Session`. Tras el nombre del jugador solo quedan las dos entradas válidas:
+
+- `Start Direct Host`.
+- `Connect to Server`.
+
+También se retiró `ConnectionMode` de `GameSettings`, ya que no conserva consumidores. `SessionName`, `CreationType.CreateOrJoin` y los servicios Relay permanecen temporalmente en backend porque su retirada técnica corresponde a F12.3; ya no existe navegación visible que pueda activarlos.
+
+La limpieza del controlador del menú elimina bindings y callbacks obsoletos, y agrega la desuscripción que faltaba para `Start Direct Host`. La validación confirmó que solo aparecen las dos rutas Direct y que ambas conservan sus popups.
+
+#### PLAYER-LIMIT-001 — Techo coherente de ocho jugadores
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F4.7.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+`GameManager.MaxPlayers = 8` queda como techo compartido por sesiones, servidor dedicado, configuración replicada y reservas de red. Los valores históricos se resolvieron según su función:
+
+- Las sesiones dejaron de anunciar `32` plazas y pasan a usar `8`.
+- Las colas del driver servidor dejaron de reservar para `1000` jugadores; ahora estiman tráfico para ocho.
+- La lista de comandos de movimiento conserva crecimiento dinámico, pero su capacidad inicial se expresa como ocho jugadores por cuatro comandos estimados.
+- Se eliminó el `k_MaxTotalPlayers = 4` sin consumidores de `PlayerGhostManager`.
+
+Al recibir una solicitud de ingreso, el servidor cuenta conexiones ya incorporadas y usa `ServerMatchConfig.MaxPlayers` cuando está disponible. Al alcanzar el límite, rechaza la solicitud antes de generar jugador, input o fila de score. No se exige una prueba local con ocho instancias en este bloque; la validación de carga queda diferida, pero no permanece ningún límite arquitectónico en cuatro.
+
+La regresión Direct con host y cliente confirmó que el contrato se recibe con `maxPlayers=8`. La validación de carga con 5–8 instancias continúa diferida porque no es necesaria para cerrar la normalización arquitectónica.
+
+#### SCORE-CONTRACT-001 — Contrato explícito de kills, accidentes y puntos
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F5.1.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+Cada `PlayerScoreEntry` replica ahora `Kills` y `Accidents`, y expone `Points` como el valor calculado `Kills - Accidents`. Servidor y cliente registran una sola línea `[ScoreContract]` con los tres valores para comprobar que reciben la misma fila.
+
+El campo histórico `Deaths` permaneció de forma temporal para no mezclar este cambio de contrato con la atribución de muertes (F5.2–F5.3). F5.4 lo retiró una vez migrado su último consumidor.
+
+La prueba Direct con host y cliente mostró las líneas `[ScoreContract]` en ambos procesos con `kills=0`, `accidents=0` y `points=0`, confirmando la recepción consistente del nuevo contrato.
+
+#### SCORE-KILL-001 — Acreditación de eliminaciones PvP
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F5.2.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+Las tres rutas de daño letal existentes —hitscan y las dos variantes del proyectil actual— convergen en `LeaderboardManager.AddKill`. El servidor exige que el atacante posea una fila de score antes de acreditar la eliminación; una acreditación válida incrementa `Kills` sin escribir en `Accidents`, por lo que `Points` aumenta en uno.
+
+Cada eliminación válida registra una línea `[Server][Score]` con nombre, kills, accidentes y puntos resultantes. F5.4 retiró posteriormente el dato transitorio `Deaths`; una muerte PvP no altera ningún contador de la víctima.
+
+#### SCORE-ACCIDENT-001 — Accidentes ambientales sin pérdida de kills
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F5.3.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+La única causa ambiental activa actualmente es entrar en un `DeathZone`. Esa ruta llama ahora a `RegisterAccident`: conserva las kills acumuladas, incrementa `Accidents` en uno y deja que `Points = Kills - Accidents` aplique la penalización. El mismo método queda disponible para una futura ruta explícita de suicidio o daño propio.
+
+Cada accidente válido registra una línea `[Server][Score]` con los valores resultantes. El mensaje propio de `DeathZone` ya no describe la implementación anterior como una resta directa: identifica el evento como accidente.
+
+#### SCOREBOARD-001 — Tabla de puntos, kills y accidentes
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F5.4.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+La tabla accesible al mantener `Tab` muestra `Name`, `Points`, `Kills` y `Accidents`. Las filas se ordenan primero por puntos descendentes; para ofrecer una presentación estable, los empates visuales usan kills descendentes, accidentes ascendentes y finalmente `NetworkId`. Estos desempates solo ordenan filas y no rompen el empate lógico de la partida.
+
+La tabla se actualiza inmediatamente al abrirse y luego cada medio segundo mientras permanece visible. Al migrar su último consumidor se eliminó por completo `Deaths` del contrato Ghost, de sus mutaciones y del wrapper de servidor sin llamadas.
+
+#### MATCH-RESULT-001 — Victoria, derrota y empate por puntos
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F5.5.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+El resultado final usa exclusivamente `Points`. Un único jugador con el valor máximo recibe `VICTORIA`; dos o más líderes con el mismo máximo reciben `EMPATE`; cualquier jugador por debajo del máximo recibe `DERROTA`. Los criterios secundarios del orden visual del scoreboard no participan en esta decisión y no existe overtime.
+
+El HUD superior también pasó de mostrar kills a mostrar los puntos locales y el máximo actual, evitando que durante la partida señale como líder a un jugador distinto del que ganaría. Los logs de cierre informan `Winner` para un líder único o `Draw` con todos los líderes empatados.
+
+La presentación personal utiliza verde para victoria, amarillo para empate y rojo para derrota. La composición del scoreboard permanente y los controles de salida/rematch continúan separados en F5.6 y F5.7.
+
+#### FINAL-SCOREBOARD-001 — Resultado y tabla final compuestos
+
+**Fecha:** 28 de julio de 2026.
+
+**Bloque relacionado:** F5.6.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+Durante `MatchPhase.Finished`, el scoreboard se vuelve visible de forma obligatoria y soltar `Tab` ya no puede ocultarlo. El resultado personal ocupa la zona superior y la tabla se ubica debajo, hacia la zona inferior de la pantalla.
+
+Se reutilizan los dos `UIDocument` existentes. El resultado mantiene orden 2000 y la tabla cambia temporalmente de su orden normal 1000 a 2001, por encima del fondo oscuro. Al abandonar la partida se restauran clase visual, visibilidad y orden originales, dejando preparada la futura transición de rematch.
+
+#### EXIT-MENU-001 — Salida explícita desde el resultado
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** F5.7.
+
+**Estado:** validado manualmente como host individual; salida iniciada por cliente no probada todavía.
+
+La tabla final incorpora `SALIR AL MENÚ`, oculto durante el scoreboard normal de `Tab`. Al finalizar la partida el cursor se libera y el botón utiliza `GameManager.ReturnToMainMenuAsync`, la misma ruta ya validada por el menú de pausa: solicita desconexión, abandona la sesión si existe, destruye los mundos locales, descarga gameplay y restaura el menú.
+
+La acción se bloquea después del primer clic para impedir retornos concurrentes. Si sale un cliente, el host y los demás jugadores permanecen en la pantalla final; si sale el host, los clientes detectan el cierre y ejecutan su retorno normal al menú.
+
+Durante la primera comprobación visual se detectó que `UIDocument.rootVisualElement` era el contenedor automático situado por encima de la jerarquía UXML. La clase `match-finished` quedaba aplicada allí y no coincidía con el selector `.leaderboard-root.match-finished`, por lo que el botón conservaba `display: none`. Se corrigió la referencia para aplicar presentación y visibilidad sobre el elemento UXML `root`. Este defecto era independiente de la cantidad de jugadores.
+
+La visibilidad del botón y el retorno completo al menú como host quedaron validados manualmente el 29 de julio de 2026 en una partida Direct con un único jugador. La ruta iniciada por un cliente comparte la desconexión ya utilizada por el menú de pausa; no se realizó la regresión 2P y se aceptó avanzar conservándola como prueba pendiente.
+
+#### REMATCH-VOTE-001 — Contrato autoritativo de voto por conexión
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** F6.1.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+El leaderboard incorpora un buffer replicado `RematchVoteEntry`, separado de las estadísticas finales. Cada entrada vincula un `NetworkId` elegible con un booleano serializado como byte. Al desconectarse un jugador se elimina su elegibilidad incluso durante `Finished`, sin modificar su fila congelada de puntos, kills y accidentes.
+
+El cliente solicita un valor explícito mediante `ClientSetRematchVoteRpc`; no envía su identidad. El servidor obtiene el jugador real desde `ReceiveRpcCommandRequest.SourceConnection`, exige una conexión unida y solo acepta el cambio cuando la partida está en `Finished`. Repetir el mismo valor es idempotente.
+
+La API cliente permite solicitar voto o cancelación y leer `votos activos / jugadores elegibles`, incluida la confirmación autoritativa del voto local. F6.4 ya aporta el primer consumidor visible mediante el botón-toggle de la pantalla final.
+
+#### REMATCH-FLOW-001 — Umbral, cuenta regresiva y UI de votación
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloques relacionados:** F6.2, F6.3 y F6.4.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+El servidor publica un `RematchState` replicado con jugadores elegibles, votos activos, votos requeridos, fase y segundos enteros restantes. El requisito se recalcula como `max(2, ceil(0.51 × elegibles))`, por lo que produce 2→2, 3→2, 4→3 y 8→5. Una sola conexión puede votar, pero nunca iniciar la cuenta.
+
+Al alcanzar el umbral comienza una cuenta regresiva autoritativa de 10 segundos. Si un voto se cancela o una desconexión deja el total por debajo del requisito, la cuenta vuelve a estado inactivo. Al llegar a cero se publica `RematchPhase.Ready`; F6.5 será responsable de consumir esa señal y reiniciar el núcleo de partida.
+
+La pantalla final incorpora `REMATCH` como botón-toggle junto a `SALIR AL MENÚ`. Muestra votos actuales/requeridos, elegibles y cuenta regresiva. El texto y el color reflejan el valor confirmado en el buffer replicado, y el control queda bloqueado solo mientras espera confirmación o cuando la señal ya está `Ready`. No se alteraron el tamaño `1248×682` ni las fuentes de 25 px elegidas manualmente para la tabla.
+
+La regresión Direct 2P confirmó voto y cancelación desde ambos jugadores, inicio exclusivo al alcanzar 2/2, cuenta sincronizada, bloqueo del toggle en `Ready` y funcionamiento del botón de salida.
+
+#### REMATCH-CORE-001 — Reinicio del núcleo entre rondas
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** F6.5.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+Al consumir `RematchPhase.Ready`, el servidor publica `MatchPhase.Restarting`, restaura el reloj a la duración configurada, pone kills y accidentes en cero y desactiva todos los votos sin reemplazar las filas de jugador. En la actualización autoritativa siguiente publica `Running`, evitando que el reloj pierda tiempo durante el reset.
+
+El cliente vuelve a habilitar la presentación de partida, oculta resultado y scoreboard, restaura el orden de los `UIDocument`, recupera los mapas de input que estaban activos y captura nuevamente el cursor. También rearma el registro de final de partida para que una segunda ronda pueda terminar y mostrar un resultado nuevo.
+
+Este bloque conserva deliberadamente posición, vida, munición y entidad actual de cada jugador. F6.6 reemplazará esa continuidad temporal por una reaparición limpia en spawnpoints.
+
+La validación Direct 2P confirmó que, al completar la votación, el reloj y las estadísticas se reinician, la presentación final desaparece y ambos jugadores recuperan el control. También confirmó la continuidad temporal prevista de posición, vida y munición antes de implementar F6.6.
+
+#### REMATCH-LIFECYCLE-001 — Reaparición limpia entre rondas
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** F6.6.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+El servidor mantiene `Restarting` hasta recibir confirmación de que el reinicio de jugadores fue programado y aplicado. Esto impide que el reloj vuelva a correr mientras todavía existen personajes de la ronda anterior.
+
+Para cada conexión activa se destruyen el personaje y la entidad de input anteriores, se elimina cualquier `PendingRespawn` heredado y se crea un personaje nuevo mediante la misma ruta autoritativa del respawn normal. El nuevo estado comienza con vida máxima, arma inicial, cargador inicial, cargas aéreas sin consumir y estado de movimiento limpio. `JoinedClient.PlayerEntity` también se actualiza en cada respawn.
+
+Los jugadores se distribuyen entre los spawnpoints disponibles con un desplazamiento aleatorio y sin repetir punto mientras haya suficientes. La pantalla de respawn permanece oculta durante `Restarting`, ya que este reemplazo no representa una muerte con espera.
+
+La validación Direct 2P confirmó que el rematch reemplaza correctamente a ambos jugadores, los devuelve a spawnpoints con vida, munición y cargas restauradas, y permite jugar y finalizar la ronda siguiente.
+
+#### PAUSE-RESULT-001 — Pausa coherente con cámara y resultado
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** corrección de regresiones posterior a F6.6.
+
+**Estado:** implementado; pendiente de validación manual.
+
+Mientras la pausa está abierta, el lector de input continúa enviando comandos neutrales para mantener viva la conexión, pero conserva el último yaw/pitch acumulado. De esta forma se detienen movimiento, disparo y cámara sin hacer que la vista salte a una rotación cero.
+
+El menú de pausa rechaza `Esc` durante `Finished` y `Restarting`. Si el tiempo termina mientras ya estaba abierto, se cierra automáticamente y mantiene el cursor visible para los controles de resultado. Se eliminó `Quit` de esta pantalla; `Resume` y `Main Menu` permanecen disponibles durante una ronda, y el cierre completo de la aplicación continúa en el menú principal.
+
+## 2. Reglas de ejecución
+
+### 2.1 Tamaño de un bloque
+
+Un bloque debe cambiar un solo contrato observable. Puede tocar varios archivos cuando cliente, servidor y datos son las tres caras inevitables de esa misma regla, pero no debe incorporar una segunda mecánica “porque está cerca”.
+
+Ejemplos:
+
+- Cambiar el modelo replicado de score es un bloque.
+- Hacer que una muerte ambiental sume `Accidente` es otro.
+- Cambiar el scoreboard para mostrar el nuevo modelo es otro.
+
+### 2.2 Tipos de bloque
+
+- **Diagnóstico:** agrega observabilidad o reproduce un problema; todavía no promete corregirlo.
+- **Contrato:** incorpora datos, authoring o una interfaz mínima sin cambiar todavía el gameplay. Se valida por compilación, baking, Inspector y ausencia de regresiones.
+- **Corte vertical:** entrega una conducta que ya puede probarse jugando de extremo a extremo.
+- **Integración:** conecta dos sistemas ya construidos, por ejemplo rematch y reset de pickups.
+- **Limpieza:** elimina una ruta reemplazada después de verificar que ya no tiene consumidores.
+- **Decisión:** no agrega funcionalidad; determina si se abre o no una migración de alto costo.
+
+Una tarea de contrato no necesita una mecánica falsa para demostrar que funciona. Su primera prueba funcional queda indicada como “validación heredada” en el corte vertical que la consume.
+
+### 2.3 Cierre obligatorio de cada bloque
+
+Cada bloque debe terminar con:
+
+- Unity sin errores de compilación ni baking nuevos.
+- Revisión de consola desde un arranque limpio.
+- Prueba manual indicada en el bloque.
+- Confirmación de que host y cliente siguen conectando por IP directa cuando se tocó red, ghosts, escenas o arranque.
+- Una nota breve con resultado, valores usados y regresiones observadas.
+- Un cambio versionado y reversible antes de comenzar el bloque siguiente.
+
+### 2.4 Matrices manuales reutilizables
+
+No todos los bloques requieren todas las matrices:
+
+| ID | Matriz | Alcance |
+|---|---|---|
+| `V0` | Arranque limpio | Abrir proyecto, compilar, entrar a menú y revisar consola |
+| `V1` | Direct 2P | Host + un cliente por IP/puerto; entrar, jugar, morir y desconectar |
+| `V2` | Movimiento local | Caminar, bordes, rampas, salto, doble salto, dash y aterrizaje |
+| `V3` | Caída larga | Caídas desde varias alturas, junto a pared y lejos de paredes; observar velocidad y pasos |
+| `V4` | Predicción | Repetir mecánica con latencia y pérdida simuladas; buscar rubber-banding o doble evento |
+| `V5` | Partida completa | Inicio, score, muerte, respawn, fin por tiempo y resultado |
+| `V6` | Direct 4P | Host + tres clientes; scoreboard, muertes simultáneas y desconexión |
+| `V7` | Capacidad 8P | Hasta ocho conexiones, solo en hitos indicados; CPU, colas y estabilidad |
+
+## 3. Dependencias generales
+
+```text
+Estabilidad de caída
+  └─ Jugador único
+      ├─ Dash y plataformas
+      ├─ Conexión/configuración de partida
+      │   └─ Score, resultado y rematch
+      └─ Arsenal por slots
+          ├─ Pickups de armas y drops
+          ├─ Packs de salud
+          └─ Catálogo de armas
+              └─ Proyectiles especiales
+
+Todos los sistemas estables
+  └─ Capacidad 4/8, limpieza de Relay/assets y cosmética
+```
+
+La conexión y el score pueden avanzar en paralelo conceptualmente, pero al implementar se recomienda mantener un único bloque activo para que una regresión tenga un origen claro.
+
+---
+
+## 4. Fase 0 — Baseline y capacidad real
+
+### F0.1 — Registrar baseline manual
+
+**Tipo:** diagnóstico.
+
+**Alcance:** ejecutar `V0`, `V1`, `V3` y `V5` sin cambiar código. Registrar pasos exactos para reproducir el frenado de caída, repetición de pasos, resultado actual y respawn.
+
+**Cierre:** existe una ficha breve con versión, escena, altura aproximada, host/cliente afectado, latencia y errores de consola.
+
+**No incluye:** corregir fallos encontrados.
+
+### F0.2 — Probar concurrencia actual con cuatro jugadores
+
+**Tipo:** diagnóstico.
+
+**Dependencia:** F0.1.
+
+**Alcance:** ejecutar `V6` con el proyecto intacto. Revisar spawnpoints, joins, leaderboard, tráfico y errores. La prueba determina dificultad real; no se optimiza todavía.
+
+**Cierre:** se confirma si el baseline ya admite cuatro jugadores y se documentan límites observados. El diseño continúa sin supuestos exclusivos de 2P.
+
+**No incluye:** probar ocho jugadores ni cambiar límites 32/4/1000.
+
+---
+
+## 5. Fase 1 — Caída, suelo y pasos
+
+Esta fase es prioritaria porque el fallo actual contamina cualquier prueba posterior de movimiento.
+
+### F1.1 — Telemetría temporal de locomoción
+
+**Tipo:** diagnóstico.
+
+**Estado:** implementado el 24 de julio de 2026; evidencia registrada en MOV-001.
+
+**Alcance:** agregar un modo de desarrollo que registre solamente transiciones relevantes: tick, posición Y, velocidad vertical, `MovementType`, resultado del ground probe, normal, distancia y `CollisionFlags` de `CharacterController.Move`.
+
+**Cierre:** `V3` permite identificar el tick exacto del frenado y si coincide con un cambio falso a `Standing`, contacto lateral, reconciliación u otra causa.
+
+**No incluye:** cambiar gravedad, probe o audio. La telemetría debe poder desactivarse y no inundar logs cada frame.
+
+### F1.2 — Separar diagnóstico de audio y física
+
+**Tipo:** diagnóstico.
+
+**Dependencia:** F1.1.
+
+**Alcance:** registrar cuándo se solicita un paso, velocidad horizontal usada, estado de movimiento y si la ejecución pertenece a simulación final/presentación o a una repetición de predicción.
+
+**Cierre:** queda demostrado si los pasos repetidos provienen de igualdad exacta de posición, de falsa condición de suelo, de replay predictivo o de más de una causa.
+
+**No incluye:** modificar todavía la detección de suelo.
+
+### F1.3 — Corregir el disparador de pasos
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F1.2.
+
+**Alcance:** reemplazar la comparación exacta X/Z por un umbral de velocidad o distancia horizontal; emitir pasos solo desde la capa apropiada de presentación y solo en suelo válido.
+
+**Cierre:** en `V2` y `V3`, quedarse quieto tras aterrizar no reproduce pasos; caminar sí mantiene cadencia normal; saltar y caer no duplica eventos.
+
+**No incluye:** cambiar clips, mezcla, volumen ni ground probe.
+
+### F1.4 — Definir un único contrato de suelo caminable
+
+**Tipo:** contrato.
+
+**Dependencia:** F1.1.
+
+**Alcance:** definir en un solo lugar capas válidas, normal mínima/slope, distancia de apoyo y diferencia entre suelo, pared y techo. Resolver la duplicación actual de `GroundedOffset` sin cambiar todavía todo el movimiento.
+
+**Cierre:** prefab y authoring exponen una sola fuente de datos; baking y `V0` pasan.
+
+**Validación heredada:** F1.5.
+
+### F1.5 — Reemplazar la clasificación de suelo
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F1.4.
+
+**Estado parcial:** F1.5a implementa la reconciliación de contacto válido de `Move` y la separación física entre mundos. El rediseño completo del probe continúa pendiente.
+
+**Alcance:** corregir origen, radio/distancia y filtrado por normal del probe; combinarlo de forma explícita con `CollisionFlags.Below` cuando corresponda. Una pared o borde lateral no puede llevar de `Falling` a `Standing`.
+
+**Cierre:** `V2`, `V3` y `V4`; la velocidad no se resetea en el aire, las rampas válidas cuentan como suelo y las paredes no recargan habilidades.
+
+**No incluye:** retocar valores de gravedad o velocidad terminal.
+
+### F1.6 — Validar geometría del `CharacterController`
+
+**Tipo:** corte vertical de tuning.
+
+**Dependencia:** F1.5.
+
+**Alcance:** revisar `center`, `height`, `radius`, `skinWidth`, `stepOffset` y `slopeLimit`, incluida la desviación Z actual del centro. Cambiar un grupo coherente de valores y registrar antes/después.
+
+**Cierre:** `V2` no presenta enganches, escalado de paredes, hover ni jitter; `V3` sigue estable.
+
+**No incluye:** migrar a otro tipo de controlador.
+
+### F1.7 — Validar gravedad y terminal a grandes alturas
+
+**Tipo:** corte vertical de tuning.
+
+**Dependencia:** F1.6.
+
+**Alcance:** comprobar aceleración monótona, clamp terminal, colisión con suelo a alta velocidad y transiciones al aterrizar. Ajustar gravedad/terminal solamente después de verificar la lógica.
+
+**Cierre:** gráfico o registro manual demuestra que la velocidad solo cambia por gravedad, terminal, salto, dash, jump pad o impacto de suelo; no hay frenado intermedio.
+
+**No incluye:** daño de caída.
+
+### F1.8 — Puerta de decisión del controlador
+
+**Tipo:** decisión.
+
+**Dependencia:** F1.7.
+
+**Regla:** conservar `CharacterController` si supera `V2`, `V3` y `V4`. Abrir una investigación separada de migración únicamente si queda un fallo fundamental reproducible que no provenga del probe, tuning o predicción.
+
+**Cierre:** decisión escrita con evidencia. Una eventual migración se planifica aparte; nunca se mezcla con F1.5–F1.7.
+
+---
+
+## 6. Fase 2 — Un jugador de gameplay para todos
+
+### F2.1 — Igualar temporalmente los prefabs actuales
+
+**Tipo:** limpieza preparatoria.
+
+**Dependencia:** F1.8.
+
+**Estado:** cerrado el 24 de julio de 2026 sin prueba A/B; reemplazado por PLAYER-002.
+
+**Alcance:** alinear velocidad, collider, gravedad, salto y dash entre Rifle y Shotgun mientras todavía existan ambos.
+
+**Cierre:** `V1` confirma que elegir cualquiera no cambia movilidad.
+
+**No incluye:** eliminar selector ni cambiar armas.
+
+### F2.2 — Elegir y sanear el prefab canónico
+
+**Tipo:** contrato.
+
+**Dependencia:** F2.1.
+
+**Estado:** validado el 24 de julio de 2026; Rifle es la base canónica temporal (registro PLAYER-002).
+
+**Alcance:** elegir un único prefab de jugador como base de gameplay. Documentar qué objetos son cuerpo, cámara, brazos y arma temporal.
+
+**Cierre:** el prefab canónico funciona en `V1` sin depender de referencias exclusivas del otro.
+
+### F2.3 — Hacer que el servidor siempre cree el prefab canónico
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F2.2.
+
+**Estado:** validado el 24 de julio de 2026 en `V1` Direct 2P (registro PLAYER-002).
+
+**Alcance:** quitar la decisión de clase de la ruta de spawn del servidor, manteniendo temporalmente el arma del prefab elegido.
+
+**Cierre:** dos y cuatro jugadores nacen con idéntico prefab y estadísticas en `V1`/`V6`.
+
+**Integración:** `CharacterIndex` se retiró inmediatamente después como parte de F2.4 dentro de PLAYER-002.
+
+### F2.4 — Retirar la selección de clase de UI y red
+
+**Tipo:** limpieza.
+
+**Dependencia:** F2.3.
+
+**Estado:** validado el 24 de julio de 2026 en menú y `V1` Direct 2P (registro PLAYER-002).
+
+**Alcance:** eliminar control visual, valor persistido, RPC/campo de join y ramas que ya no tengan consumidor.
+
+**Cierre:** nombre y conexión siguen funcionando; no quedan decisiones Rifle/Shotgun en menú ni spawn.
+
+### F2.5 — Retirar el segundo prefab como ruta jugable
+
+**Tipo:** limpieza.
+
+**Dependencia:** F2.4.
+
+**Estado:** validado el 24 de julio de 2026 tras rebaking y `V1` Direct 2P (registro PLAYER-002).
+
+**Alcance:** eliminar referencias de managers y baking al segundo prefab. Conservar sus modelos, animaciones o armas si serán reutilizados.
+
+**Cierre:** `V0`, `V1` y `V6`; no hay referencias faltantes.
+
+---
+
+## 7. Fase 3 — Dash, sprint y plataformas
+
+### F3.1 — Introducir el evento `Dash` en el comando de input
+
+**Tipo:** contrato.
+
+**Dependencia:** F2.5.
+
+**Estado:** implementado el 27 de julio de 2026; pendiente de validación `V4`.
+
+**Alcance:** representar el flanco de `Shift` como solicitud de dash replicable una vez por pulsación.
+
+**Cierre:** input se replica una vez por pulsación bajo `V4`.
+
+### F3.2 — Desactivar sprint como regla de movimiento
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F3.1.
+
+**Estado:** validado manualmente el 27 de julio de 2026.
+
+**Alcance:** `Shift` deja de cambiar velocidad; queda una única velocidad horizontal base.
+
+**Cierre:** `V2` confirma que mantener `Shift` no acelera y que caminar sigue predicho correctamente.
+
+### F3.3 — Construir el buffer de composición del dash
+
+**Tipo:** contrato predicho.
+
+**Dependencia:** F3.2.
+
+**Estado:** validado manualmente junto con F3.4 el 27 de julio de 2026.
+
+**Alcance:** almacenar solicitud, ventana configurable y dirección acumulada. Aceptar dirección→Shift y Shift→dirección; permitir segunda tecla durante el buffer.
+
+**Cierre:** telemetría manual distingue cancelación sin dirección, cardinal y diagonal. Todavía no aplica impulso.
+
+**Validación heredada:** F3.4.
+
+### F3.4 — Ejecutar dash normalizado en ocho direcciones
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F3.3.
+
+**Estado:** validación `V2` aprobada el 27 de julio de 2026; `V4` diferida.
+
+**Alcance:** convertir el input reunido a ocho direcciones, normalizar diagonales y fijar la dirección al comenzar.
+
+**Cierre:** `V2`/`V4`; cardinal y diagonal recorren la misma distancia, no hay doble activación y no se corrige trayectoria durante el impulso.
+
+### F3.5 — Aplicar carga única y cancelación de caída
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F3.4.
+
+**Estado:** validación `V2` aprobada el 27 de julio de 2026; `V4` diferida.
+
+**Alcance:** consumir una carga, impedir segundo dash aéreo, restaurar al suelo, cancelar velocidad descendente y aplicar impulso vertical.
+
+**Cierre:** matriz de suelo/aire/caída/doble salto en `V2` y `V4`.
+
+### F3.6 — Eliminar doble tap y restos de sprint
+
+**Tipo:** limpieza.
+
+**Dependencia:** F3.5.
+
+**Estado:** búsqueda estática y validación `V2` aprobadas el 27 de julio de 2026; `V1` se conserva como regresión futura.
+
+**Alcance:** retirar timers, campos, ramas y bindings que solo sostenían doble tap o sprint.
+
+**Cierre:** búsqueda estática sin consumidores y `V1`/`V2` sin regresiones.
+
+### F3.7 — Authoring direccional del jump pad
+
+**Tipo:** contrato.
+
+**Dependencia:** F3.6.
+
+**Estado:** implementado el 27 de julio de 2026; pendiente de validación en Inspector.
+
+**Alcance:** agregar dirección 3D visible mediante un transform/flecha y potencia configurable, con una única fuente de datos en el `JumpPad`.
+
+**Cierre:** rotar `LaunchDirection` en Inspector cambia el vector mostrado sin inclinar el collider.
+
+**Validación heredada:** F3.8.
+
+### F3.8 — Aplicar lanzamiento 3D
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F3.7.
+
+**Estado:** implementado el 27 de julio de 2026; pendiente de validación `V2`/`V4`.
+
+**Alcance:** reemplazar la velocidad actual por el vector 3D configurado, una vez por entrada al trigger y de forma equivalente en cliente/servidor.
+
+**Cierre:** plataformas verticales y anguladas funcionan en `V2`/`V4` sin activaciones repetidas.
+
+### F3.9 — Recargar habilidades al lanzar
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F3.8.
+
+**Estado:** implementado el 27 de julio de 2026; pendiente de validación `V2`/`V4`.
+
+**Alcance:** restaurar doble salto y dash como parte explícita del evento de jump pad.
+
+**Cierre:** consumir ambas cargas antes de entrar y comprobar que pueden volver a usarse tras el lanzamiento.
+
+---
+
+## 8. Fase 4 — Conexión directa y configuración de partida
+
+### F4.1 — Crear `ServerMatchConfig`
+
+**Tipo:** contrato replicado.
+
+**Dependencia:** F2.5.
+
+**Estado:** validado manualmente el 27 de julio de 2026 en conexión Direct 2P.
+
+**Alcance:** fuente única validada por servidor con `DurationSeconds`, `RespawnDelaySeconds` y `MaxPlayers`. Defaults: 300 s, 5 s y techo 8.
+
+**Cierre:** baking/arranque correcto y clientes reciben valores; comportamiento todavía conserva defaults.
+
+### F4.2 — Alimentar el reloj desde la configuración
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F4.1.
+
+**Estado:** validado manualmente el 27 de julio de 2026 con una duración abreviada.
+
+**Alcance:** eliminar la lectura fija de 300 s del prefab para el inicio de partida.
+
+**Cierre:** valores 120/300/600 finalizan correctamente en una prueba abreviada controlada.
+
+### F4.3 — Alimentar respawn y UI desde la configuración
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F4.1.
+
+**Estado:** validado manualmente el 28 de julio de 2026 con valores distintos del default.
+
+**Alcance:** reemplazar las dos constantes de 5 s por el valor autoritativo y su presentación.
+
+**Cierre:** servidor y contador visual coinciden con al menos dos valores manuales.
+
+### F4.4 — Rediseñar popup de host directo
+
+**Tipo:** corte vertical UI.
+
+**Dependencias:** F4.2 y F4.3.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+**Alcance:** UI Toolkit con puerto, selector 2/5/10 minutos y botón `Iniciar como host`; enviar valores a la ruta de creación directa.
+
+**Cierre:** las tres duraciones producen una configuración válida; texto deja claro que se inicia como host directo.
+
+### F4.5 — Simplificar unión por IP
+
+**Tipo:** corte vertical UI.
+
+**Dependencia:** F4.4.
+
+**Estado:** omitido por decisión de alcance el 28 de julio de 2026; la interfaz actual es suficiente para esta etapa.
+
+**Alcance:** pantalla única con IP, puerto y `Conectar`; validación local de formato y mensaje breve sobre red local/virtual compartida.
+
+**Cierre:** `V1` usando loopback y una IP de red; errores inválidos se muestran sin iniciar una conexión rota.
+
+### F4.6 — Retirar Relay de la navegación visible
+
+**Tipo:** limpieza de UI.
+
+**Dependencia:** F4.5.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+**Alcance:** eliminar botones/pantallas de sesión Relay del flujo normal. No desinstalar paquetes todavía.
+
+**Cierre:** desde el menú solo se puede iniciar host directo o conectar por IP.
+
+### F4.7 — Normalizar límites de jugadores
+
+**Tipo:** contrato/configuración.
+
+**Dependencia:** F4.1.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+**Alcance:** reconciliar valores actuales 32, 4 y reservas para 1000 con techo 8, sin optimizar gameplay.
+
+**Cierre:** `V6`; conexiones 5–8 quedan permitidas por arquitectura aunque su validación de carga completa sea posterior.
+
+---
+
+## 9. Fase 5 — Score, scoreboard y resultado
+
+### F5.1 — Migrar el modelo replicado de score
+
+**Tipo:** contrato replicado.
+
+**Dependencia:** F4.1.
+
+**Estado:** validado manualmente el 28 de julio de 2026.
+
+**Alcance:** cada fila conserva identidad y pasa a exponer `Kills` y `Accidents`; `Points` se calcula de forma inequívoca como diferencia.
+
+**Cierre:** host y cliente reciben filas consistentes; no se cambia aún la atribución de muertes.
+
+### F5.2 — Registrar kills de jugador
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F5.1.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+**Alcance:** una muerte acreditada incrementa solo `Kills` del atacante; no modifica accidentes.
+
+**Cierre:** prueba 2P con varias eliminaciones y respawns; puntos reflejan kills.
+
+### F5.3 — Registrar accidentes ambientales
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F5.2.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+**Alcance:** zona de muerte/suicidio suma `Accidents` al jugador muerto sin borrar kills acumuladas.
+
+**Cierre:** jugador con 2 kills y 1 accidente conserva 2 kills y muestra 1 punto.
+
+### F5.4 — Actualizar scoreboard de `Tab`
+
+**Tipo:** corte vertical UI.
+
+**Dependencia:** F5.3.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+**Alcance:** columnas Nombre, Puntos, Kills y Accidentes; orden principal por Puntos descendente. Un criterio secundario puede estabilizar el orden visual, pero no decide resultado.
+
+**Cierre:** `Tab` mantenido muestra/oculta tabla y los valores coinciden en todos los clientes.
+
+### F5.5 — Resolver victoria, derrota y empate
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F5.3.
+
+**Estado:** validado manualmente el 28 de julio de 2026 en Direct 2P.
+
+**Alcance:** clasificar por puntos al finalizar: líder único gana; líderes igualados reciben empate; resto pierde; sin overtime.
+
+**Cierre:** probar líder único, empate 2P, empate parcial 3/4P y jugadores debajo del empate.
+
+### F5.6 — Componer pantalla final con scoreboard permanente
+
+**Tipo:** corte vertical UI.
+
+**Dependencias:** F5.4 y F5.5.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** resultado personal arriba y tabla final siempre visible debajo. `Tab` no debe ocultarla durante `Finished`.
+
+**Cierre:** `V5`/`V6`; input de gameplay permanece congelado y los datos no cambian.
+
+### F5.7 — Agregar salida explícita al menú
+
+**Tipo:** corte vertical UI.
+
+**Dependencia:** F5.6.
+
+**Estado:** validado manualmente como host individual; regresión de salida iniciada por cliente aplazada.
+
+**Alcance:** botón `Salir al menú` que desconecta limpiamente al jugador y restablece UI local.
+
+**Cierre:** host y cliente pueden salir; salida de cliente no bloquea a los demás; salida del host termina la sesión de forma comprensible.
+
+---
+
+## 10. Fase 6 — Rematch dentro de la sesión
+
+### F6.1 — Modelar voto autoritativo por jugador
+
+**Tipo:** contrato replicado.
+
+**Dependencia:** F5.7.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** voto booleano asociado a una conexión elegible, aceptado solo en `Finished`; cambio idempotente.
+
+**Cierre:** dos clientes pueden activar/cancelar y todos observan el conteo correcto.
+
+**Validación heredada:** F6.4 aportará el primer consumidor visible para activar y cancelar el contrato sin introducir controles temporales.
+
+### F6.2 — Calcular umbral dinámico
+
+**Tipo:** corte vertical de servidor.
+
+**Dependencia:** F6.1.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** `max(2, ceil(0.51 × elegibles conectados))`; recalcular ante join/leave permitido en resultados.
+
+**Cierre:** verificar manualmente 2→2, 3→2, 4→3 y 8→5; con una sola persona el rematch no arranca.
+
+### F6.3 — Cuenta regresiva cancelable
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F6.2.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** iniciar 10 s al alcanzar umbral; cancelar si cae por debajo; servidor es autoridad sobre tiempo.
+
+**Cierre:** activar, cancelar voto, desconectar votante y volver a alcanzar umbral sin contadores duplicados.
+
+### F6.4 — UI del toggle y estado de rematch
+
+**Tipo:** corte vertical UI.
+
+**Dependencia:** F6.3.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** toggle, votos actuales/requeridos y cuenta regresiva; reflejar confirmación autoritativa.
+
+**Cierre:** cada cliente ve el mismo estado y puede desmarcar su voto.
+
+### F6.5 — Reiniciar núcleo de partida
+
+**Tipo:** integración.
+
+**Dependencia:** F6.3.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** transición `Finished → Restarting → Running`; resetear reloj, resultado, scores y votos de manera ordenada.
+
+**Cierre:** segunda partida inicia sin score/tiempo heredados y puede finalizar normalmente.
+
+**No incluye:** todavía pickups futuros.
+
+### F6.6 — Reiniciar ciclo de vida de jugadores
+
+**Tipo:** integración.
+
+**Dependencia:** F6.5.
+
+**Estado:** validado manualmente el 29 de julio de 2026 en Direct 2P.
+
+**Alcance:** eliminar estados muertos/pendientes, reaparecer a todos con vida y estado inicial, limpiar inputs retenidos.
+
+**Cierre:** nadie reaparece muerto, congelado o con una carga consumida; `V5` cubre dos partidas consecutivas.
+
+### F6.7 — Definir gancho de reset para sistemas futuros
+
+**Tipo:** contrato.
+
+**Dependencia:** F6.6.
+
+**Alcance:** evento/fase autoritativa que pickups, drops y proyectiles puedan consumir más adelante sin acoplarse a la UI de rematch.
+
+**Cierre:** contrato documentado y sin consumidores ficticios. Cada sistema futuro tendrá su propia tarea de integración.
+
+---
+
+## 11. Fase 7 — Arsenal por slots y pistola inicial
+
+### F7.1 — Extender la definición de arma
+
+**Tipo:** contrato de datos.
+
+**Dependencia:** F2.5.
+
+**Alcance:** ID estable, slot, nombre, tipo de disparo, modo de gatillo, cadencia en segundos, daño, alcance, munición inicial/repetida/máxima y referencias de presentación. Mantener temporalmente campos viejos que aún tengan consumidores.
+
+**Cierre:** registry carga datos viejos y nuevos sin romper `V1`.
+
+**Validación heredada:** F7.4 y F7.8.
+
+### F7.2 — Crear definición de pistola
+
+**Tipo:** contrato de contenido.
+
+**Dependencia:** F7.1.
+
+**Alcance:** slot 1, hitscan semiautomático y valores provisionales. Puede reutilizar temporalmente un visual compatible; audio de pistola ya existe como candidato.
+
+**Cierre:** asset válido y registrado, todavía sin cambiar spawn.
+
+### F7.3 — Introducir `OwnedWeaponState`
+
+**Tipo:** contrato replicado.
+
+**Dependencia:** F7.1.
+
+**Alcance:** buffer por jugador con `WeaponId`, `Slot` y `Ammo`, más `EquippedWeaponId`. Inicialmente reflejar el arma actual para no alterar comportamiento.
+
+**Cierre:** buffer coherente en host/cliente durante spawn y respawn; el arma vieja todavía dispara.
+
+### F7.4 — Consumir munición desde el arsenal
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F7.3.
+
+**Alcance:** disparo autoritativo lee y descuenta la entrada equipada; bloquear a cero.
+
+**Cierre:** munición replicada coincide después de disparar bajo `V4`; no hay valores negativos.
+
+### F7.5 — Agregar comando de selección de slot
+
+**Tipo:** contrato de input.
+
+**Dependencia:** F7.3.
+
+**Alcance:** números 1–8 producen una solicitud discreta. No envían GameObjects ni equipan localmente por autoridad propia.
+
+**Cierre:** logs de desarrollo muestran un flanco por pulsación; slots no asignados no producen excepciones.
+
+### F7.6 — Validar y equipar un slot desbloqueado
+
+**Tipo:** corte vertical.
+
+**Dependencias:** F7.4 y F7.5.
+
+**Alcance:** servidor busca el slot en el buffer; cambia `EquippedWeaponId` si existe; ignora si no existe.
+
+**Cierre:** con una semilla de desarrollo controlada se prueba cambio válido e inválido; la semilla no queda como regla de producción.
+
+### F7.7 — Presentar el arma equipada en un solo prefab
+
+**Tipo:** corte vertical visual.
+
+**Dependencia:** F7.6.
+
+**Alcance:** primera/tercera persona, animación, retícula y audio reaccionan a `EquippedWeaponId` sin cambiar prefab de jugador.
+
+**Cierre:** dos armas de desarrollo pueden alternarse sin recrear jugador ni perder movimiento.
+
+### F7.8 — Hacer que toda vida comience solo con pistola
+
+**Tipo:** corte vertical.
+
+**Dependencias:** F7.2 y F7.7.
+
+**Alcance:** spawn/respawn inicializa buffer con pistola, munición inicial y slot 1 equipado.
+
+**Cierre:** `V1` y varias muertes; ningún arma de una vida anterior permanece.
+
+### F7.9 — Eliminar recarga del gameplay
+
+**Tipo:** limpieza funcional.
+
+**Dependencia:** F7.8.
+
+**Alcance:** retirar input `R`, autorrecarga, timers, estado de cargador y validación de reload. Mantener temporalmente assets no hace daño.
+
+**Cierre:** disparar hasta 0 bloquea disparo; esperar o pulsar R no cambia munición.
+
+### F7.10 — Adaptar HUD a munición total y slot
+
+**Tipo:** corte vertical UI.
+
+**Dependencia:** F7.9.
+
+**Alcance:** mostrar arma/slot y reserva total, sin cargador ni indicador de recarga.
+
+**Cierre:** cambiar arma actualiza HUD; consumo y cero coinciden con servidor.
+
+### F7.11 — Resetear arsenal en rematch
+
+**Tipo:** integración.
+
+**Dependencias:** F6.7 y F7.8.
+
+**Alcance:** al reiniciar partida, todos vuelven a pistola/munición inicial aunque hubieran adquirido otras armas.
+
+**Cierre:** dos partidas consecutivas no heredan arsenal.
+
+---
+
+## 12. Fase 8 — Pickups de armas y drops
+
+### F8.1 — Authoring de spawnpoint de arma
+
+**Tipo:** contrato.
+
+**Dependencia:** F7.3.
+
+**Alcance:** referencia a `WeaponId`, tiempo de respawn y estado disponible controlado por servidor. Crear una única instancia de prueba.
+
+**Cierre:** baking limpio y estado visible en host/cliente.
+
+### F8.2 — Adquisición inicial atómica
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F8.1.
+
+**Alcance:** al colisionar, servidor desbloquea arma, concede munición inicial, autoequipa y consume el pickup una sola vez.
+
+**Cierre:** dos jugadores llegando casi simultáneamente no lo consumen dos veces; el ganador puede usar el slot.
+
+### F8.3 — Pickup repetido y límite de munición
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F8.2.
+
+**Alcance:** si ya posee el arma, sumar munición repetida sin autoequipar; si está al máximo, no consumir.
+
+**Cierre:** probar arma equipada/no equipada, espacio parcial y munición máxima.
+
+### F8.4 — Respawn del pickup de mapa
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F8.3.
+
+**Alcance:** ocultar/desactivar al consumir y restaurar al vencer timer de servidor.
+
+**Cierre:** todos los clientes ven disponibilidad consistente; un jugador dentro del volumen no fuerza consumos repetidos.
+
+### F8.5 — Presentación del pickup
+
+**Tipo:** corte vertical visual.
+
+**Dependencia:** F8.4.
+
+**Alcance:** modelo del arma y parpadeo/pulso local derivado de disponibilidad; no replicar la animación frame a frame.
+
+**Cierre:** se ve el arma correcta, desaparece al consumir y reaparece sincronizada.
+
+### F8.6 — Colocar spawnpoints reales
+
+**Tipo:** contenido.
+
+**Dependencia:** F8.5.
+
+**Alcance:** placement manual en mapa, un bloque por lote pequeño de armas/zonas.
+
+**Cierre:** recorrido manual de mapa sin pickups embebidos, inaccesibles o superpuestos.
+
+### F8.7 — Definir pickup dinámico de arma
+
+**Tipo:** contrato replicado.
+
+**Dependencia:** F8.2.
+
+**Alcance:** payload `WeaponId + Ammo`, posición, tiempo de despawn y consumo único; sin respawn fijo.
+
+**Cierre:** ghost/prefab bakea y puede instanciarse de forma controlada.
+
+**Validación heredada:** F8.8 y F8.9.
+
+### F8.8 — Crear drop al morir
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F8.7.
+
+**Alcance:** snapshot del arma equipada al morir; crear drop solo con munición > 0. La pistola se trata igual que cualquier arma equipada.
+
+**Cierre:** pistol con balas genera drop; pistol o cualquier arma con 0 no lo genera; solo aparece un drop.
+
+### F8.9 — Consumir drop dinámico
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F8.8.
+
+**Alcance:** desbloquear/autoequipar si no se poseía; sumar payload si ya se poseía; destruir una vez.
+
+**Cierre:** probar ambos receptores y colisión simultánea.
+
+### F8.10 — Despawn y reset de drops
+
+**Tipo:** integración.
+
+**Dependencias:** F8.9 y F6.7.
+
+**Alcance:** destruir drops al vencer su tiempo y todos los restantes durante `Restarting`.
+
+**Cierre:** no se acumulan drops y ninguno cruza a la siguiente partida.
+
+### F8.11 — Resetear pickups fijos en rematch
+
+**Tipo:** integración.
+
+**Dependencias:** F8.4 y F6.7.
+
+**Alcance:** todos los spawnpoints vuelven al estado inicial disponible al reiniciar.
+
+**Cierre:** consumir justo antes del final y verificar disponibilidad al comenzar rematch.
+
+---
+
+## 13. Fase 9 — Packs de salud
+
+### F9.1 — Authoring y estado de health pack
+
+**Tipo:** contrato.
+
+**Dependencia:** F4.1.
+
+**Alcance:** cantidad de curación, respawn y disponibilidad autoritativa. Una instancia de prueba.
+
+**Cierre:** baking/replicación sin aplicar todavía curación.
+
+### F9.2 — Curación y consumo
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F9.1.
+
+**Alcance:** `min(hp + pack, maxHp)`; con vida máxima no consumir; con 99/100 y pack 30 consumir y quedar en 100.
+
+**Cierre:** probar host/cliente, dos jugadores simultáneos y daño durante el mismo intervalo.
+
+### F9.3 — Respawn y presentación
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F9.2.
+
+**Alcance:** ocultar/restaurar por timer y aplicar modelo/pulso local.
+
+**Cierre:** disponibilidad idéntica para todos.
+
+### F9.4 — Placement y rematch
+
+**Tipo:** integración/contenido.
+
+**Dependencias:** F9.3 y F6.7.
+
+**Alcance:** colocar packs en lotes pequeños y restaurarlos en `Restarting`.
+
+**Cierre:** recorrido manual y dos partidas consecutivas.
+
+---
+
+## 14. Fase 10 — Catálogo de combate
+
+Cada arma nueva se añade como contenido después de estabilizar el arquetipo que usa. No se implementan seis armas en una sola tarea.
+
+### F10.1 — Consolidar hitscan semiautomático
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F7.10.
+
+**Alcance:** pistola como referencia: un disparo por click, cadencia, alcance, daño, munición y feedback predicho.
+
+**Cierre:** click mantenido no repite; impactos y consumo coinciden bajo `V4`.
+
+### F10.2 — Agregar gatillo automático
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F10.1.
+
+**Alcance:** modo de gatillo en datos y repetición a cadencia mientras se mantiene click.
+
+**Cierre:** una definición de prueba automática dispara a cadencia estable sin superar validación de servidor.
+
+### F10.3 — Incorporar armas hitscan una por una
+
+**Tipo:** contenido.
+
+**Dependencia:** F10.2.
+
+**Alcance por bloque:** una sola arma entre pistolón, subfusil, fusil o sniper; definición, visual, sonido, pickup y tuning.
+
+**Cierre por arma:** spawn, pickup, selección, disparo, munición, muerte/drop y respawn.
+
+### F10.4 — Dispersión determinista de escopeta
+
+**Tipo:** contrato de combate.
+
+**Dependencia:** F10.1.
+
+**Alcance:** cantidad de pellets, cono, semilla/patrón, alcance y daño por pellet. Servidor genera resultado reproducible.
+
+**Cierre:** mismo input/semilla produce mismos rayos; no aplica aún VFX completo.
+
+### F10.5 — Presentación de escopeta
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F10.4.
+
+**Alcance:** trazas, impactos y feedback usan el patrón validado; un click consume una unidad de munición.
+
+**Cierre:** prueba a varias distancias, múltiples objetivos y latencia.
+
+### F10.6 — Decidir compensación de lag hitscan
+
+**Tipo:** decisión.
+
+**Dependencia:** catálogo hitscan jugable.
+
+**Alcance:** medir experiencia bajo latencia prevista. Solo abrir rewind/lag compensation si el beneficio justifica usar el historial ya existente.
+
+**Cierre:** decisión documentada; no mezclar rewind con una nueva arma.
+
+---
+
+## 15. Fase 11 — Proyectiles especiales, tardía y opcional
+
+Esta fase no bloquea la primera versión jugable.
+
+### F11.1 — Encapsular el prototipo existente
+
+**Tipo:** diagnóstico/contrato.
+
+**Dependencia:** F10 estable.
+
+**Alcance:** identificar qué parte del proyectil actual sirve para movimiento, ghost, reconciliación, daño directo y AoE; aislarla del prefab de clase viejo.
+
+**Cierre:** mapa de dependencias y un proyectil de prueba sin agregar un arma final.
+
+### F11.2 — Integrar un lanzacohetes mínimo
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F11.1.
+
+**Alcance:** disparo, consumo, dueño, colisión, daño directo/AoE, destrucción y adquisición por arsenal.
+
+**Cierre:** host/cliente, impacto en mundo/jugador y proyectil eliminado correctamente.
+
+### F11.3 — Agregar daño propio
+
+**Tipo:** corte vertical.
+
+**Dependencia:** F11.2.
+
+**Alcance:** explosión puede dañar al dueño con la misma autoridad y reglas de muerte/accidente definidas.
+
+**Cierre:** daño propio parcial, muerte propia y atribución de accidente.
+
+### F11.4 — Granada
+
+**Tipo:** corte vertical posterior.
+
+**Dependencia:** F11.3.
+
+**Alcance:** arco, colisiones/rebotes, fusible y explosión. No combinar con el primer cohete.
+
+**Cierre:** trayectoria y detonación consistentes bajo latencia.
+
+---
+
+## 16. Fase 12 — Capacidad, limpieza y cosmética
+
+### F12.1 — Validación obligatoria de cuatro jugadores
+
+**Tipo:** integración.
+
+**Dependencia:** arsenal, pickups, score y rematch estables.
+
+**Alcance:** `V6` durante varias partidas; joins/leaves, muertes simultáneas, pickups disputados y rematch.
+
+**Cierre:** 4P se declara soportado o se abren defectos pequeños específicos antes de continuar.
+
+### F12.2 — Prueba de techo con ocho jugadores
+
+**Tipo:** diagnóstico/capacidad.
+
+**Dependencia:** F12.1.
+
+**Alcance:** `V7`; medir estabilidad, CPU, colas, ancho de banda, spawn congestionado y legibilidad de scoreboard.
+
+**Cierre:** 8P se declara soportado, condicionado o fuera de alcance. Nunca se sube el máximo por encima de 8.
+
+### F12.3 — Retirar código y paquetes de Relay
+
+**Tipo:** limpieza.
+
+**Dependencias:** F4.6 y validación final de conexión directa.
+
+**Alcance:** primero consumidores C#/UI; luego configuración/servicios; finalmente paquetes exclusivos si no tienen dependencias compartidas. Un sub-bloque por capa.
+
+**Cierre:** `V0`, `V1`, `V6` y builds previstos siguen funcionando sin símbolos/referencias de Relay.
+
+### F12.4 — Limpiar inputs heredados
+
+**Tipo:** limpieza.
+
+**Dependencia:** movimiento y arsenal estables.
+
+**Alcance:** revisar uno por uno `Interact`, `Crouch`, `Previous`, `Next`, reload y duplicados. Eliminar solo acciones sin consumidores.
+
+**Cierre:** input asset regenerado/compilado y controles objetivos completos.
+
+### F12.5 — Auditar arte de entorno
+
+**Tipo:** diagnóstico.
+
+**Alcance:** lista de modelos, texturas y materiales sin uso tras eliminar la escena original; comprobar GUIDs, Addressables, cargas por código y subassets.
+
+**Cierre:** manifiesto “conservar/eliminar/dudoso”. No borrar en este bloque.
+
+### F12.6 — Retirar arte aprobado
+
+**Tipo:** limpieza reversible.
+
+**Dependencia:** F12.5 y aprobación del lote.
+
+**Alcance:** lotes pequeños por carpeta o conjunto de dependencias, con Unity abierto después de cada lote.
+
+**Cierre:** escenas/prefabs sin referencias faltantes y reducción registrada.
+
+### F12.7 — Auditar audio escuchándolo
+
+**Tipo:** diagnóstico manual.
+
+**Alcance:** referencias más escucha y clasificación por uso objetivo; separar música/ambiente, armas, jugador y template original.
+
+**Cierre:** manifiesto “conservar/eliminar/dudoso”. No borrar por el único criterio de GUID.
+
+### F12.8 — Retirar audio aprobado
+
+**Tipo:** limpieza reversible.
+
+**Dependencia:** F12.7 y aprobación del lote.
+
+**Cierre:** banco/SoundDefs sin referencias rotas; disparos, pasos, daño y UI verificados manualmente.
+
+### F12.9 — Retirar tutorial y UI alternativa obsoleta
+
+**Tipo:** limpieza.
+
+**Dependencia:** UI final estable.
+
+**Alcance:** un grupo pequeño por vez, comprobando que `UI.prefab` no lo referencia.
+
+**Cierre:** `V0`, menú, HUD, respawn y end screen.
+
+### F12.10 — Cosmética sin gameplay
+
+**Tipo:** fase futura.
+
+**Dependencia:** jugador único y 4P estable.
+
+**Alcance inicial:** elegir color o `CosmeticId` permitido, replicarlo y aplicarlo solo a presentación.
+
+**Cierre:** dos jugadores con cosméticas distintas conservan exactamente collider, movimiento, vida y arsenal iguales.
+
+---
+
+## 17. Hitos de entrega
+
+### Hito A — Base estable
+
+F0 + F1 completadas. Caída larga y pasos funcionan; se conserva o descarta `CharacterController` con evidencia.
+
+### Hito B — Identidad de juego
+
+F2 + F3 + F4 completadas. Jugador único, dash con `Shift`, jump pads direccionales y conexión directa configurable.
+
+### Hito C — Partida FFA cerrada
+
+F5 + F6 completadas. Puntos/kills/accidentes, empate, scoreboard, salida y rematch.
+
+### Hito D — Loop de arena
+
+F7 + F8 + F9 completadas. Pistola inicial, arsenal por slots, pickups, drops y salud.
+
+### Hito E — Contenido y cierre técnico
+
+F10 y las partes necesarias de F11/F12. Catálogo de armas, capacidad 4/8, limpieza y cosmética opcional.
+
+## 18. Primer bloque recomendado
+
+Comenzar por **F0.1** y luego **F1.1**. No conviene tocar dash, pickups o score antes de capturar el fallo de caída actual: una corrección basada solo en síntomas puede ocultar la transición incorrecta de suelo y dejar el bug latente para jump pads, respawn o reconciliación.
+
+Después de F1.8, el primer bloque estructural recomendado es **F2.1**, no el arsenal. Tener un único jugador de gameplay reduce a la mitad el riesgo de corregir un prefab y olvidar el otro.

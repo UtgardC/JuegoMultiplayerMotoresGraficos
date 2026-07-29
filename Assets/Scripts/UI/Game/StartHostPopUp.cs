@@ -10,6 +10,7 @@ namespace Unity.MP_FPS.Client
         static class UIElementNames
         {
             public const string PortInputField = "PortField";
+            public const string MatchDurationOption = "MatchDurationOption";
             public const string StartButton = "StartButton";
             public const string CancelButton = "CancelButton";
         }
@@ -34,6 +35,15 @@ namespace Unity.MP_FPS.Client
             {
                 dataSource = ConnectionSettings.Instance,
                 dataSourcePath = new PropertyPath(nameof(ConnectionSettings.Port)),
+                bindingMode = BindingMode.TwoWay,
+            });
+
+            var matchDurationOption =
+                m_StartHostPopUp.Q<RadioButtonGroup>(UIElementNames.MatchDurationOption);
+            matchDurationOption.SetBinding("value", new DataBinding
+            {
+                dataSource = GameSettings.Instance,
+                dataSourcePath = new PropertyPath(nameof(GameSettings.MatchDurationOption)),
                 bindingMode = BindingMode.TwoWay,
             });
 

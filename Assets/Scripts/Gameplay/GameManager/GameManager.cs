@@ -16,7 +16,7 @@ namespace Unity.MP_FPS
     {
         public static GameManager Instance { get; private set; }
 
-        public const int MaxPlayer = 32;
+        public const int MaxPlayers = 8;
         public const string MainMenuSceneName = "MainMenu";
         public const string GameSceneName = "GameScene";
         static public GameConnection GameConnection { get; private set; }
@@ -141,6 +141,7 @@ namespace Unity.MP_FPS
             }
 
             Debug.Log($"[{nameof(StartGameAsync)}] Called with creation type '{creationType}'");
+            GameSettings.Instance.ClearDirectHostMatchDuration();
 
             if (creationType == CreationType.Host)
             {
@@ -158,6 +159,10 @@ namespace Unity.MP_FPS
                 {
                     GameSettings.Instance.MainMenuState = MainMenuState.MainMenuScreen;
                 }
+
+                float durationSeconds = GameSettings.Instance.CommitDirectHostMatchDuration();
+                Debug.Log(
+                    $"[DirectHost][MatchConfig] Starting as direct host with duration={durationSeconds:0}s.");
             }
             else if (creationType == CreationType.ConnectAndJoin)
             {

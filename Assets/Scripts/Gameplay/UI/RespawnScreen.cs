@@ -18,7 +18,6 @@ namespace Unity.MP_FPS.UI
         private EntityQuery m_LocalPlayerQuery;
 
         private float m_RespawnCountdown;
-        private const float RESPAWN_DURATION = 5.0f;
 
         private void Awake()
         {
@@ -67,7 +66,7 @@ namespace Unity.MP_FPS.UI
             }
 
             if (LeaderboardManager.TryGetInstanceFromWorld(m_ClientWorld, out var leaderboard) &&
-                leaderboard.IsMatchFinished)
+                (leaderboard.IsMatchFinished || leaderboard.IsMatchRestarting))
             {
                 RespawnCamera.gameObject.SetActive(false);
                 m_RespawnScreen.style.display = DisplayStyle.None;
@@ -92,7 +91,7 @@ namespace Unity.MP_FPS.UI
                 if (m_RespawnScreen.style.display == DisplayStyle.None)
                 {
                     // This is the first frame death is detected, start the countdown
-                    m_RespawnCountdown = RESPAWN_DURATION;
+                    m_RespawnCountdown = GetConfiguredRespawnDelay();
                     m_RespawnScreen.style.display = DisplayStyle.Flex;
                 }
 
@@ -104,6 +103,17 @@ namespace Unity.MP_FPS.UI
 
                 m_RespawnTimerLabel.text = $"RESPAWNING IN {Mathf.CeilToInt(m_RespawnCountdown).ToString()}";
             }
+        }
+
+        private float GetConfiguredRespawnDelay()
+        {
+            if (LeaderboardManager.TryGetInstanceFromWorld(m_ClientWorld, out var leaderboard) &&
+                leaderboard.TryGetMatchConfig(out LeaderboardManager.ServerMatchConfig matchConfig))
+            {
+                return matchConfig.RespawnDelaySeconds;
+            }
+
+            return LeaderboardManager.DefaultRespawnDelaySeconds;
         }
     }
 }

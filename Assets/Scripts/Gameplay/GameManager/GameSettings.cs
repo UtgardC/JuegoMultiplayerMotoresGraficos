@@ -38,16 +38,20 @@ namespace Unity.MP_FPS
         static void RuntimeInitializeOnLoad() => Instance = new GameSettings();
 
         const string k_PlayerNameKey = "PlayerName";
-        const string k_PlayerCharacterKey = "PlayerCharacer";
-        const string k_ConnectionModeKey = "ConnectionMode";
         const string k_SessionNameKey = "SessionName";
+        const string k_MatchDurationOptionKey = "MatchDurationOption";
+
+        public const int DefaultMatchDurationOption = 1;
+        public const int MatchDurationOptionCount = 3;
 
         GameSettings()
         {
             m_PlayerName = PlayerPrefs.GetString(k_PlayerNameKey, Environment.UserName);
-            m_PlayerCharacter = PlayerPrefs.GetInt(k_PlayerCharacterKey, 0);  
-            m_ConnectionMode = PlayerPrefs.GetInt(k_ConnectionModeKey, 0);
             m_SessionName = PlayerPrefs.GetString(k_SessionNameKey, "default-session");
+            m_MatchDurationOption = Mathf.Clamp(
+                PlayerPrefs.GetInt(k_MatchDurationOptionKey, DefaultMatchDurationOption),
+                0,
+                MatchDurationOptionCount - 1);
         }
 
         public event EventHandler<BindablePropertyChangedEventArgs> propertyChanged;
@@ -194,38 +198,6 @@ namespace Unity.MP_FPS
             }
         }
 
-        private int m_PlayerCharacter = 0;
-        [CreateProperty]
-        public int PlayerCharacter
-        {
-            get => m_PlayerCharacter;
-            set
-            {
-                if (m_PlayerCharacter == value)
-                {
-                    return;
-                }
-
-                m_PlayerCharacter = value;
-                PlayerPrefs.SetInt(k_PlayerCharacterKey, value);
-            }
-        }
-        
-        int m_ConnectionMode = 0;
-        [CreateProperty]
-        public int ConnectionMode
-        {
-            get => m_ConnectionMode;
-            set
-            {
-                if (m_ConnectionMode == value)
-                    return;
-
-                m_ConnectionMode = value;
-                PlayerPrefs.SetInt(k_ConnectionModeKey, value);
-            }
-        }
-
         string m_SessionName = "default-session";
         [CreateProperty]
         public string SessionName
@@ -239,6 +211,51 @@ namespace Unity.MP_FPS
                 m_SessionName = value;
                 PlayerPrefs.SetString(k_SessionNameKey, value);
             }
+        }
+
+        int m_MatchDurationOption = DefaultMatchDurationOption;
+        bool m_HasDirectHostMatchDuration;
+        float m_DirectHostMatchDurationSeconds;
+
+        [CreateProperty]
+        public int MatchDurationOption
+        {
+            get => m_MatchDurationOption;
+            set
+            {
+                int validatedValue = Mathf.Clamp(value, 0, MatchDurationOptionCount - 1);
+                if (m_MatchDurationOption == validatedValue)
+                {
+                    return;
+                }
+
+                m_MatchDurationOption = validatedValue;
+                PlayerPrefs.SetInt(k_MatchDurationOptionKey, validatedValue);
+            }
+        }
+
+        public float CommitDirectHostMatchDuration()
+        {
+            m_DirectHostMatchDurationSeconds = MatchDurationOption switch
+            {
+                0 => 120f,
+                2 => 600f,
+                _ => 300f,
+            };
+            m_HasDirectHostMatchDuration = true;
+            return m_DirectHostMatchDurationSeconds;
+        }
+
+        public void ClearDirectHostMatchDuration()
+        {
+            m_HasDirectHostMatchDuration = false;
+            m_DirectHostMatchDurationSeconds = 0f;
+        }
+
+        public bool TryGetDirectHostMatchDuration(out float durationSeconds)
+        {
+            durationSeconds = m_DirectHostMatchDurationSeconds;
+            return m_HasDirectHostMatchDuration;
         }
 
         public static readonly string MainMenuSceneLoadedPropertyName = nameof(MainMenuSceneLoadedStyle);

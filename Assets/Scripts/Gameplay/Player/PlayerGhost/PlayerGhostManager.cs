@@ -7,8 +7,6 @@ namespace Unity.MP_FPS
     public class PlayerGhostManager : GhostSingleton<PlayerGhostManager>,
         IGhostManager
     {
-        public const int k_MaxTotalPlayers = 4;
-
         private Dictionary<MultiplayerRole, List<PlayerGhost>> m_PlayerGhostsByRole = new();
 
         public Color CameraClearColour { get; private set; } = Color.black;

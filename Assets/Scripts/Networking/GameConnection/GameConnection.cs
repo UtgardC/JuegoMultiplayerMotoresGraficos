@@ -45,7 +45,7 @@ namespace Unity.MP_FPS
             var options = new SessionOptions()
             {
                 Name = GameSettings.Instance.SessionName,
-                MaxPlayers = GameManager.MaxPlayer
+                MaxPlayers = GameManager.MaxPlayers
             }.WithRelayNetwork().WithNetworkHandler(networkHandler);
             gameConnection.Session = await MultiplayerService.Instance.CreateOrJoinSessionAsync(options.Name, options);
 
@@ -127,7 +127,7 @@ namespace Unity.MP_FPS
 
         static SessionOptions CreateSessionOptions(ConnectionType connectionType, string address, string port)
         {
-            SessionOptions options = new SessionOptions { MaxPlayers = GameManager.MaxPlayer };
+            SessionOptions options = new SessionOptions { MaxPlayers = GameManager.MaxPlayers };
             switch (connectionType)
             {
                 case ConnectionType.Relay:

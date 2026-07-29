@@ -69,9 +69,11 @@ namespace Unity.MP_FPS
             m_PredictedClientInputComponentLookup = GetComponentLookup<PredictedClientInput>(true);
             m_PlayerGhostLookup = GetComponentLookup<PredictedPlayerGhost>();
 
-            const int maxLocalPlayers = 4; //PlayerGhostManager.k_MaxLocalPlayers
+            const int estimatedCommandsPerPlayer = 4;
             m_ProcessedClientInputCommands =
-                new NativeList<ClientCommandInput>(maxLocalPlayers * 32, Allocator.Persistent);
+                new NativeList<ClientCommandInput>(
+                    GameManager.MaxPlayers * estimatedCommandsPerPlayer,
+                    Allocator.Persistent);
 
             ghostOwnerLookup = GetComponentLookup<GhostOwner>(true);
         }
@@ -288,9 +290,8 @@ namespace Unity.MP_FPS
                         WeaponManager.Instance.WeaponRegistry.GetWeaponData(predictedPlayer.ValueRO.EquippedWeaponID);
                     if (weaponData != null)
                     {
-                        bool isSprinting = FirstPersonController.IsSprintActive(predictedPlayer.ValueRO.ControllerState, commandInput.PlayerInput);
-                        bool wantsToReload = !isSprinting && commandInput.PlayerInput.Reload;
-                        bool wantsToShoot = !isSprinting && commandInput.PlayerInput.Shoot;
+                        bool wantsToReload = commandInput.PlayerInput.Reload;
+                        bool wantsToShoot = commandInput.PlayerInput.Shoot;
                         bool mustReload = wantsToShoot && predictedPlayer.ValueRO.CurrentAmmo <= 0;
 
                         if ((wantsToReload || mustReload) &&

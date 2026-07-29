@@ -70,7 +70,7 @@ namespace Unity.MP_FPS
                 m_MultiplayManager = await MultiplayerServerService.Instance.StartMultiplaySessionManagerAsync(
                     new MultiplaySessionManagerOptions
                     {
-                        SessionOptions = new SessionOptions { MaxPlayers = GameManager.MaxPlayer }
+                        SessionOptions = new SessionOptions { MaxPlayers = GameManager.MaxPlayers }
                             .WithDirectNetwork()
                             .WithNetworkHandler(networkHandler)
                             .WithBackfillingConfiguration(

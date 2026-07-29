@@ -151,6 +151,15 @@ namespace Unity.MP_FPS
                 ? (int)LayerIndex.ServerPlayer
                 : (int)LayerIndex.ClientPlayer;
 
+            // Server and client prediction GameObjects coexist in the same Unity physics scene.
+            // They represent different simulations and must not physically block each other.
+            int oppositeSimulationLayer = Role == MultiplayerRole.Server
+                ? (int)LayerIndex.ClientPlayer
+                : (int)LayerIndex.ServerPlayer;
+            LayerMask excludedLayers = Controller.CharacterController.excludeLayers;
+            excludedLayers |= 1 << oppositeSimulationLayer;
+            Controller.SetExcludeLayers(excludedLayers);
+
             PlayerGhostManager.TryGetInstanceByRole(Role, out var playerManager);
             playerManager.Register(this);
         }

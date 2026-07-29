@@ -4,6 +4,7 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.NetCode;
 using UnityEngine;
+using Unity.MP_FPS;
 using Unity.MP_FPS.UI;
 
 // This is a server-owned ghost singleton with one registered instance per world/role.
@@ -14,9 +15,21 @@ namespace Gameplay.Leaderboard
     public class LeaderboardManager : GhostSingleton<LeaderboardManager>, IUpdateServer, IUpdateClient
     {
         private const float k_MatchSyncIntervalSeconds = 1f;
+        public const float DefaultMatchDurationSeconds = 300f;
+        public const float DefaultRespawnDelaySeconds = 5f;
+        public const int DefaultMaxPlayers = GameManager.MaxPlayers;
+        public const float RematchApprovalFraction = 0.51f;
+        public const int MinimumRematchVotes = 2;
+        public const float RematchCountdownDurationSeconds = 10f;
 
         [SerializeField, Min(1f)]
-        private float m_MatchDurationSeconds = 300f;
+        private float m_MatchDurationSeconds = DefaultMatchDurationSeconds;
+
+        [SerializeField, Min(0f)]
+        private float m_RespawnDelaySeconds = DefaultRespawnDelaySeconds;
+
+        [SerializeField, Range(2, DefaultMaxPlayers)]
+        private int m_MaxPlayers = DefaultMaxPlayers;
 
         private float _serverRemainingTime;
         private float _serverSyncTimer;
@@ -24,18 +37,46 @@ namespace Gameplay.Leaderboard
         private bool _serverMatchInitialized;
         private bool _serverMatchStarted;
         private bool _serverMatchFinished;
+        private bool _serverScoreContractLogged;
+        private bool _serverRematchCountdownActive;
+        private bool _serverRematchReady;
+        private bool _serverRestartPending;
+        private bool _serverPlayerLifecycleResetCompleted;
+        private uint _serverRestartSequence;
+        private float _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
 
         private float _clientRemainingTime;
         private uint _lastClientSyncSequence;
         private MatchPhase _clientMatchPhase;
         private bool _clientClockInitialized;
         private bool _clientMatchFinishedLogged;
+        private bool _clientMatchConfigLogged;
+        private bool _clientScoreContractLogged;
+        private bool _clientRematchVoteRequestPending;
+        private bool _clientPendingRematchVote;
+        private uint _clientLastLoggedRematchRevision;
 
         public enum MatchPhase : byte
         {
             WaitingForPlayers,
             Running,
-            Finished
+            Finished,
+            Restarting
+        }
+
+        public enum MatchOutcome : byte
+        {
+            None,
+            Victory,
+            Defeat,
+            Draw
+        }
+
+        public enum RematchPhase : byte
+        {
+            Idle,
+            CountingDown,
+            Ready
         }
 
         public struct MatchState : IComponentData
@@ -43,6 +84,23 @@ namespace Gameplay.Leaderboard
             [GhostField] public float RemainingTime;
             [GhostField] public byte Phase;
             [GhostField] public uint SyncSequence;
+        }
+
+        public struct RematchState : IComponentData
+        {
+            [GhostField] public int ActiveVotes;
+            [GhostField] public int RequiredVotes;
+            [GhostField] public int EligiblePlayers;
+            [GhostField] public int CountdownSeconds;
+            [GhostField] public byte Phase;
+            [GhostField] public uint Revision;
+        }
+
+        public struct ServerMatchConfig : IComponentData
+        {
+            [GhostField] public float DurationSeconds;
+            [GhostField] public float RespawnDelaySeconds;
+            [GhostField] public int MaxPlayers;
         }
 
         private struct KillInfo
@@ -70,7 +128,15 @@ namespace Gameplay.Leaderboard
             [GhostField] public int NetworkId; // Used as the unique key for a player
             [GhostField] public FixedString64Bytes PlayerName;
             [GhostField] public int Kills;
-            [GhostField] public int Deaths;
+            [GhostField] public int Accidents;
+
+            public int Points => Kills - Accidents;
+        }
+
+        public struct RematchVoteEntry : IBufferElementData
+        {
+            [GhostField] public int NetworkId;
+            [GhostField] public byte WantsRematch;
         }
 
         public static void AddPlayer(int networkId, FixedString64Bytes playerName)
@@ -87,24 +153,35 @@ namespace Gameplay.Leaderboard
                 return;
             }
 
-            // The final standings are immutable. Connections can still be cleaned up,
-            // but a disconnect must not change who won after the clock expired.
-            if (_serverMatchFinished)
-            {
-                return;
-            }
-
             if (GhostGameObject == null || !GhostGameObject.IsGhostLinked() || !GhostGameObject.World.IsCreated)
             {
                 return;
             }
 
-            var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
-            for (int i = 0; i < buffer.Length; i++)
+            // Rematch eligibility follows the live connection even after the final
+            // standings have been frozen.
+            var rematchVotes = GhostGameObject.GetGhostDynamicBuffer<RematchVoteEntry>();
+            for (int i = 0; i < rematchVotes.Length; i++)
             {
-                if (buffer[i].NetworkId == networkId)
+                if (rematchVotes[i].NetworkId == networkId)
                 {
-                    buffer.RemoveAt(i);
+                    rematchVotes.RemoveAt(i);
+                    break;
+                }
+            }
+
+            // A disconnect after the clock expires must not alter the published result.
+            if (_serverMatchFinished)
+            {
+                return;
+            }
+
+            var scores = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            for (int i = 0; i < scores.Length; i++)
+            {
+                if (scores[i].NetworkId == networkId)
+                {
+                    scores.RemoveAt(i);
                     return;
                 }
             }
@@ -132,27 +209,30 @@ namespace Gameplay.Leaderboard
             }
 
             var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            int killerScoreIndex = -1;
             for (int i = 0; i < buffer.Length; i++)
             {
                 if (buffer[i].NetworkId == killer)
                 {
-                    var entry = buffer[i];
-                    entry.Kills++;
-                    buffer[i] = entry;
+                    killerScoreIndex = i;
                     break;
                 }
             }
 
-            for (int i = 0; i < buffer.Length; i++)
+            if (killerScoreIndex < 0)
             {
-                if (buffer[i].NetworkId == victim)
-                {
-                    var entry = buffer[i];
-                    entry.Deaths++;
-                    buffer[i] = entry;
-                    break;
-                }
+                Debug.LogWarning(
+                    $"[Server][Score] Kill from player {killer} was ignored because the attacker has no score row.");
+                return;
             }
+
+            PlayerScoreEntry killerScore = buffer[killerScoreIndex];
+            killerScore.Kills++;
+            buffer[killerScoreIndex] = killerScore;
+
+            Debug.Log(
+                $"[Server][Score] Kill credited to player={killerScore.PlayerName}, " +
+                $"kills={killerScore.Kills}, accidents={killerScore.Accidents}, points={killerScore.Points}.");
 
             AnnounceKillFeed(killer, victim);
         }
@@ -167,34 +247,11 @@ namespace Gameplay.Leaderboard
             _killQueue.Enqueue(new KillInfo { KillerId = killer, VictimId = victim });
         }
 
-        public void AddDeath(int networkId)
+        public void RegisterAccident(int networkId)
         {
             if (Role != MultiplayerRole.Server)
             {
-                Debug.LogWarning("AddDeath can only be called on the server.");
-                return;
-            }
-
-            if (!GhostGameObject.IsGhostLinked() || _serverMatchFinished) return;
-
-            var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
-            for (int i = 0; i < buffer.Length; i++)
-            {
-                if (buffer[i].NetworkId == networkId)
-                {
-                    var entry = buffer[i];
-                    entry.Deaths++;
-                    buffer[i] = entry;
-                    return;
-                }
-            }
-        }
-
-        public void AddEnvironmentalDeath(int networkId)
-        {
-            if (Role != MultiplayerRole.Server)
-            {
-                Debug.LogWarning("AddEnvironmentalDeath can only be called on the server.");
+                Debug.LogWarning("RegisterAccident can only be called on the server.");
                 return;
             }
 
@@ -213,11 +270,135 @@ namespace Gameplay.Leaderboard
                 }
 
                 var entry = buffer[i];
-                entry.Kills--;
-                entry.Deaths++;
+                entry.Accidents++;
                 buffer[i] = entry;
+
+                Debug.Log(
+                    $"[Server][Score] Accident registered for player={entry.PlayerName}, " +
+                    $"kills={entry.Kills}, accidents={entry.Accidents}, points={entry.Points}.");
                 return;
             }
+
+            Debug.LogWarning(
+                $"[Server][Score] Accident for player {networkId} was ignored because the player has no score row.");
+        }
+
+        public bool TrySetRematchVote(int networkId, bool wantsRematch)
+        {
+            if (Role != MultiplayerRole.Server ||
+                GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated ||
+                !_serverMatchFinished ||
+                _serverRematchReady ||
+                _serverRestartPending)
+            {
+                return false;
+            }
+
+            var votes = GhostGameObject.GetGhostDynamicBuffer<RematchVoteEntry>();
+            for (int i = 0; i < votes.Length; i++)
+            {
+                RematchVoteEntry entry = votes[i];
+                if (entry.NetworkId != networkId)
+                {
+                    continue;
+                }
+
+                byte requestedValue = wantsRematch ? (byte)1 : (byte)0;
+                if (entry.WantsRematch == requestedValue)
+                {
+                    return true;
+                }
+
+                entry.WantsRematch = requestedValue;
+                votes[i] = entry;
+
+                Debug.Log(
+                    $"[Server][RematchVote] player={networkId}, wantsRematch={wantsRematch}, " +
+                    $"votes={CountActiveRematchVotes(votes)}/{votes.Length}.");
+                return true;
+            }
+
+            Debug.LogWarning(
+                $"[Server][RematchVote] Ignored request from ineligible player {networkId}.");
+            return false;
+        }
+
+        public bool RequestLocalRematchVote(bool wantsRematch)
+        {
+            if (Role == MultiplayerRole.Server ||
+                !IsMatchFinished ||
+                (TryGetRematchState(out RematchState rematchState) &&
+                 (RematchPhase)rematchState.Phase == RematchPhase.Ready))
+            {
+                return false;
+            }
+
+            _clientPendingRematchVote = wantsRematch;
+            _clientRematchVoteRequestPending = true;
+            return true;
+        }
+
+        public bool TryGetRematchVoteSummary(
+            int localNetworkId,
+            out bool localWantsRematch,
+            out int activeVotes,
+            out int eligiblePlayers)
+        {
+            localWantsRematch = false;
+            activeVotes = 0;
+            eligiblePlayers = 0;
+
+            if (GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated)
+            {
+                return false;
+            }
+
+            bool foundLocalPlayer = false;
+            var votes = GhostGameObject.GetGhostDynamicBuffer<RematchVoteEntry>();
+            eligiblePlayers = votes.Length;
+
+            for (int i = 0; i < votes.Length; i++)
+            {
+                RematchVoteEntry entry = votes[i];
+                bool hasVoted = entry.WantsRematch != 0;
+                if (hasVoted)
+                {
+                    activeVotes++;
+                }
+
+                if (entry.NetworkId == localNetworkId)
+                {
+                    localWantsRematch = hasVoted;
+                    foundLocalPlayer = true;
+                }
+            }
+
+            return foundLocalPlayer;
+        }
+
+        public bool TryGetRematchState(out RematchState state)
+        {
+            state = default;
+            if (GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated ||
+                !TryReadGhostComponentData(out state))
+            {
+                return false;
+            }
+
+            return state.Revision != 0;
+        }
+
+        public static int CalculateRequiredRematchVotes(int eligiblePlayers)
+        {
+            int percentageThreshold = Mathf.CeilToInt(
+                Mathf.Max(0, eligiblePlayers) * RematchApprovalFraction);
+            return Mathf.Max(MinimumRematchVotes, percentageThreshold);
         }
 
 
@@ -240,6 +421,46 @@ namespace Gameplay.Leaderboard
             ? _serverMatchFinished
             : _clientClockInitialized && _clientMatchPhase == MatchPhase.Finished;
 
+        public bool IsMatchRestarting => Role == MultiplayerRole.Server
+            ? _serverRestartPending
+            : _clientClockInitialized && _clientMatchPhase == MatchPhase.Restarting;
+
+        public bool TryGetPendingServerRestart(out uint restartSequence)
+        {
+            restartSequence = 0;
+            if (Role != MultiplayerRole.Server ||
+                !_serverRestartPending ||
+                _serverRestartSequence == 0)
+            {
+                return false;
+            }
+
+            restartSequence = _serverRestartSequence;
+            return true;
+        }
+
+        public bool AcknowledgeServerPlayerLifecycleReset(uint restartSequence)
+        {
+            if (Role != MultiplayerRole.Server ||
+                !_serverRestartPending ||
+                restartSequence == 0 ||
+                restartSequence != _serverRestartSequence)
+            {
+                return false;
+            }
+
+            if (_serverPlayerLifecycleResetCompleted)
+            {
+                return true;
+            }
+
+            _serverPlayerLifecycleResetCompleted = true;
+            Debug.Log(
+                $"[Server][Rematch] Player lifecycle reset acknowledged for restart " +
+                $"{restartSequence}.");
+            return true;
+        }
+
         public static bool IsMatchFinishedInWorld(World world)
         {
             return world != null &&
@@ -251,23 +472,42 @@ namespace Gameplay.Leaderboard
         {
             if (GhostGameObject == null || !GhostGameObject.IsGhostLinked())
             {
-                return m_MatchDurationSeconds;
+                return DefaultMatchDurationSeconds;
             }
 
             if (Role == MultiplayerRole.Server)
             {
-                return Mathf.Max(0f, _serverRemainingTime);
+                return _serverMatchInitialized
+                    ? Mathf.Max(0f, _serverRemainingTime)
+                    : GetConfiguredDurationOrDefault();
             }
 
             return _clientClockInitialized
                 ? Mathf.Max(0f, _clientRemainingTime)
-                : m_MatchDurationSeconds;
+                : GetConfiguredDurationOrDefault();
         }
 
-        public bool TryGetScoreSummary(int localNetworkId, out int localKills, out int topKills)
+        public bool TryGetMatchConfig(out ServerMatchConfig config)
         {
-            localKills = 0;
-            topKills = 0;
+            config = default;
+            if (GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated ||
+                !TryReadGhostComponentData(out config))
+            {
+                return false;
+            }
+
+            return config.DurationSeconds >= 1f &&
+                   config.RespawnDelaySeconds >= 0f &&
+                   config.MaxPlayers >= 2 &&
+                   config.MaxPlayers <= DefaultMaxPlayers;
+        }
+
+        public bool TryGetPointsSummary(int localNetworkId, out int localPoints, out int topPoints)
+        {
+            localPoints = 0;
+            topPoints = 0;
 
             if (GhostGameObject == null || !GhostGameObject.IsGhostLinked() || !GhostGameObject.World.IsCreated)
             {
@@ -276,19 +516,20 @@ namespace Gameplay.Leaderboard
 
             bool foundLocalPlayer = false;
             var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
-            if (buffer.Length > 0)
+            if (buffer.Length == 0)
             {
-                topKills = buffer[0].Kills;
+                return false;
             }
 
+            topPoints = int.MinValue;
             for (int i = 0; i < buffer.Length; i++)
             {
                 PlayerScoreEntry entry = buffer[i];
-                topKills = Mathf.Max(topKills, entry.Kills);
+                topPoints = Mathf.Max(topPoints, entry.Points);
 
                 if (entry.NetworkId == localNetworkId)
                 {
-                    localKills = entry.Kills;
+                    localPoints = entry.Points;
                     foundLocalPlayer = true;
                 }
             }
@@ -296,19 +537,34 @@ namespace Gameplay.Leaderboard
             return foundLocalPlayer;
         }
 
-        public bool TryGetLocalMatchResult(int localNetworkId, out int points, out bool victory)
+        public bool TryGetLocalMatchResult(int localNetworkId, out int points, out MatchOutcome outcome)
         {
             points = 0;
-            victory = false;
+            outcome = MatchOutcome.None;
 
             if (!IsMatchFinished ||
-                !TryGetScoreSummary(localNetworkId, out points, out int topKills))
+                !TryGetPointsSummary(localNetworkId, out points, out int topPoints))
             {
                 return false;
             }
 
-            // Every player tied for the highest score wins, including a 0-0 draw.
-            victory = points == topKills;
+            if (points < topPoints)
+            {
+                outcome = MatchOutcome.Defeat;
+                return true;
+            }
+
+            int leaderCount = 0;
+            var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            for (int i = 0; i < buffer.Length; i++)
+            {
+                if (buffer[i].Points == topPoints)
+                {
+                    leaderCount++;
+                }
+            }
+
+            outcome = leaderCount > 1 ? MatchOutcome.Draw : MatchOutcome.Victory;
             return true;
         }
 
@@ -324,6 +580,23 @@ namespace Gameplay.Leaderboard
             EnsureServerMatchInitialized();
 
             var buffer = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            var rematchVotes = GhostGameObject.GetGhostDynamicBuffer<RematchVoteEntry>();
+
+            if (_serverRestartPending)
+            {
+                if (_serverPlayerLifecycleResetCompleted)
+                {
+                    CompleteServerCoreRestart();
+                }
+
+                return;
+            }
+
+            if (_serverRematchReady)
+            {
+                BeginServerCoreRestart(buffer, rematchVotes);
+                return;
+            }
 
             // A queued join may arrive on the same frame that the match ends. Discard
             // it instead of mutating the already published final standings.
@@ -355,7 +628,7 @@ namespace Gameplay.Leaderboard
                         NetworkId = networkId,
                         PlayerName = playerName,
                         Kills = 0,
-                        Deaths = 0
+                        Accidents = 0
                     });
                     Debug.Log($"[Server] Added player {networkId} ({playerName}) to leaderboard from queue.");
 
@@ -367,7 +640,11 @@ namespace Gameplay.Leaderboard
                         StartServerMatch();
                     }
                 }
+
+                EnsureRematchVoteEntry(rematchVotes, networkId);
             }
+
+            LogServerScoreContractOnce(buffer);
 
             while (_killQueue.Count > 0)
             {
@@ -397,7 +674,6 @@ namespace Gameplay.Leaderboard
                     VictimName = victimName
                 };
                 GhostGameObject.BroadcastRPC(killFeedRpc);
-                ActionFeed.Instance.AnnounceKill(killerName.ToString(), victimName.ToString());
             }
 
             while (_joinedQueue.Count > 0)
@@ -409,17 +685,21 @@ namespace Gameplay.Leaderboard
                     PlayerName = playerName,
                 };
                 GhostGameObject.BroadcastRPC(joinRpc);
-                ActionFeed.Instance.AnnouncePlayerJoined(playerName.ToString());
             }
 
             UpdateServerMatchClock(deltaTime, buffer);
+            UpdateServerRematch(deltaTime, rematchVotes);
         }
 
         public void UpdateClient(float deltaTime)
         {
             if (!GhostGameObject.IsGhostLinked()) return;
 
+            LogClientMatchConfigOnce();
+            LogClientScoreContractOnce();
             UpdateClientMatchClock(deltaTime);
+            SendPendingClientRematchVoteRequest();
+            LogClientRematchVoteContractIfChanged();
 
             // Consume any kill feed RPCs received this frame
             while (GhostGameObject.ConsumeRPC(out KillFeedEntryRpc killFeedRpc))
@@ -435,6 +715,252 @@ namespace Gameplay.Leaderboard
             }
         }
 
+        private void SendPendingClientRematchVoteRequest()
+        {
+            if (!_clientRematchVoteRequestPending)
+            {
+                return;
+            }
+
+            if (!IsMatchFinished)
+            {
+                _clientRematchVoteRequestPending = false;
+                return;
+            }
+
+            EntityCommandBuffer ecb = global::GhostGameObject.UpdateEntityCommandBuffer;
+            Entity rpcEntity = ecb.CreateEntity();
+            ecb.AddComponent(rpcEntity, new ClientSetRematchVoteRpc
+            {
+                WantsRematch = _clientPendingRematchVote ? (byte)1 : (byte)0
+            });
+            ecb.AddComponent(rpcEntity, new SendRpcCommandRequest());
+            _clientRematchVoteRequestPending = false;
+
+            Debug.Log(
+                $"[Client][RematchVote] Requested wantsRematch={_clientPendingRematchVote}.");
+        }
+
+        private void LogClientRematchVoteContractIfChanged()
+        {
+            if (!IsMatchFinished)
+            {
+                _clientLastLoggedRematchRevision = 0;
+                return;
+            }
+
+            if (!TryGetRematchState(out RematchState state) ||
+                state.Revision == _clientLastLoggedRematchRevision)
+            {
+                return;
+            }
+
+            _clientLastLoggedRematchRevision = state.Revision;
+            Debug.Log(
+                $"[Client][RematchVote] Replicated votes={state.ActiveVotes}/{state.RequiredVotes}, " +
+                $"eligible={state.EligiblePlayers}, phase={(RematchPhase)state.Phase}, " +
+                $"countdown={state.CountdownSeconds}s.");
+        }
+
+        private static void EnsureRematchVoteEntry(
+            DynamicBuffer<RematchVoteEntry> votes,
+            int networkId)
+        {
+            for (int i = 0; i < votes.Length; i++)
+            {
+                if (votes[i].NetworkId == networkId)
+                {
+                    return;
+                }
+            }
+
+            votes.Add(new RematchVoteEntry
+            {
+                NetworkId = networkId,
+                WantsRematch = 0
+            });
+        }
+
+        private static int CountActiveRematchVotes(DynamicBuffer<RematchVoteEntry> votes)
+        {
+            int count = 0;
+            for (int i = 0; i < votes.Length; i++)
+            {
+                if (votes[i].WantsRematch != 0)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        private void UpdateServerRematch(
+            float deltaTime,
+            DynamicBuffer<RematchVoteEntry> votes)
+        {
+            int eligiblePlayers = votes.Length;
+            int activeVotes = CountActiveRematchVotes(votes);
+            int requiredVotes = CalculateRequiredRematchVotes(eligiblePlayers);
+            RematchPhase phase = RematchPhase.Idle;
+            int countdownSeconds = 0;
+
+            if (!_serverMatchFinished)
+            {
+                _serverRematchCountdownActive = false;
+                _serverRematchReady = false;
+                _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
+            }
+            else if (_serverRematchReady)
+            {
+                phase = RematchPhase.Ready;
+            }
+            else
+            {
+                bool thresholdReached =
+                    eligiblePlayers >= MinimumRematchVotes &&
+                    activeVotes >= requiredVotes;
+
+                if (thresholdReached)
+                {
+                    if (!_serverRematchCountdownActive)
+                    {
+                        _serverRematchCountdownActive = true;
+                        _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
+                        Debug.Log(
+                            $"[Server][Rematch] Threshold reached ({activeVotes}/{requiredVotes}). " +
+                            $"Starting {RematchCountdownDurationSeconds:0}s countdown.");
+                    }
+
+                    _serverRematchCountdownRemaining = Mathf.Max(
+                        0f,
+                        _serverRematchCountdownRemaining - deltaTime);
+
+                    if (_serverRematchCountdownRemaining <= 0f)
+                    {
+                        _serverRematchCountdownActive = false;
+                        _serverRematchReady = true;
+                        phase = RematchPhase.Ready;
+                        Debug.Log(
+                            "[Server][Rematch] Countdown completed. Restart signal is ready for F6.5.");
+                    }
+                    else
+                    {
+                        phase = RematchPhase.CountingDown;
+                        countdownSeconds = Mathf.CeilToInt(_serverRematchCountdownRemaining);
+                    }
+                }
+                else
+                {
+                    if (_serverRematchCountdownActive)
+                    {
+                        Debug.Log(
+                            $"[Server][Rematch] Countdown cancelled ({activeVotes}/{requiredVotes}).");
+                    }
+
+                    _serverRematchCountdownActive = false;
+                    _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
+                }
+            }
+
+            PublishRematchState(
+                activeVotes,
+                requiredVotes,
+                eligiblePlayers,
+                countdownSeconds,
+                phase);
+        }
+
+        private void BeginServerCoreRestart(
+            DynamicBuffer<PlayerScoreEntry> scores,
+            DynamicBuffer<RematchVoteEntry> votes)
+        {
+            for (int i = 0; i < scores.Length; i++)
+            {
+                PlayerScoreEntry score = scores[i];
+                score.Kills = 0;
+                score.Accidents = 0;
+                scores[i] = score;
+            }
+
+            for (int i = 0; i < votes.Length; i++)
+            {
+                RematchVoteEntry vote = votes[i];
+                vote.WantsRematch = 0;
+                votes[i] = vote;
+            }
+
+            _killQueue.Clear();
+            _joinedQueue.Clear();
+            _serverMatchStarted = false;
+            _serverRestartPending = true;
+            _serverPlayerLifecycleResetCompleted = false;
+            _serverRestartSequence++;
+            if (_serverRestartSequence == 0)
+            {
+                _serverRestartSequence = 1;
+            }
+            _serverRematchCountdownActive = false;
+            _serverRematchReady = false;
+            _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
+            _serverRemainingTime = ReadGhostComponentData<ServerMatchConfig>().DurationSeconds;
+            _serverSyncTimer = 0f;
+
+            PublishMatchState(MatchPhase.Restarting);
+            PublishRematchState(
+                activeVotes: 0,
+                requiredVotes: CalculateRequiredRematchVotes(votes.Length),
+                eligiblePlayers: votes.Length,
+                countdownSeconds: 0,
+                phase: RematchPhase.Idle);
+
+            Debug.Log(
+                $"[Server][Rematch] Core reset started. Scores and votes cleared; " +
+                $"clock restored to {FormatTime(_serverRemainingTime)}. Waiting for player " +
+                $"lifecycle reset { _serverRestartSequence }.");
+        }
+
+        private void CompleteServerCoreRestart()
+        {
+            _serverRestartPending = false;
+            _serverPlayerLifecycleResetCompleted = false;
+            _serverMatchFinished = false;
+            _serverMatchStarted = true;
+            _serverSyncTimer = 0f;
+            PublishMatchState(MatchPhase.Running);
+
+            Debug.Log("[Server][Rematch] Core reset completed. Match is running.");
+        }
+
+        private void PublishRematchState(
+            int activeVotes,
+            int requiredVotes,
+            int eligiblePlayers,
+            int countdownSeconds,
+            RematchPhase phase)
+        {
+            RematchState current = ReadGhostComponentData<RematchState>();
+            if (current.ActiveVotes == activeVotes &&
+                current.RequiredVotes == requiredVotes &&
+                current.EligiblePlayers == eligiblePlayers &&
+                current.CountdownSeconds == countdownSeconds &&
+                current.Phase == (byte)phase &&
+                current.Revision != 0)
+            {
+                return;
+            }
+
+            WriteGhostComponentData(new RematchState
+            {
+                ActiveVotes = activeVotes,
+                RequiredVotes = requiredVotes,
+                EligiblePlayers = eligiblePlayers,
+                CountdownSeconds = countdownSeconds,
+                Phase = (byte)phase,
+                Revision = current.Revision + 1
+            });
+        }
+
         private void EnsureServerMatchInitialized()
         {
             if (_serverMatchInitialized)
@@ -443,15 +969,93 @@ namespace Gameplay.Leaderboard
             }
 
             _serverMatchInitialized = true;
-            _serverRemainingTime = Mathf.Max(1f, m_MatchDurationSeconds);
+            ServerMatchConfig matchConfig = BuildValidatedServerMatchConfig();
+            WriteGhostComponentData(matchConfig);
+            _serverRemainingTime = matchConfig.DurationSeconds;
             _serverSyncTimer = 0f;
             PublishMatchState(MatchPhase.WaitingForPlayers);
+
+            Debug.Log(
+                $"[Server][MatchConfig] Published duration={matchConfig.DurationSeconds:0.##}s, " +
+                $"respawn={matchConfig.RespawnDelaySeconds:0.##}s, maxPlayers={matchConfig.MaxPlayers}.");
+        }
+
+        private ServerMatchConfig BuildValidatedServerMatchConfig()
+        {
+            float durationSeconds = m_MatchDurationSeconds;
+            if (GameSettings.Instance != null &&
+                GameSettings.Instance.TryGetDirectHostMatchDuration(out float directHostDurationSeconds))
+            {
+                durationSeconds = directHostDurationSeconds;
+            }
+
+            return new ServerMatchConfig
+            {
+                DurationSeconds = Mathf.Max(1f, durationSeconds),
+                RespawnDelaySeconds = Mathf.Max(0f, m_RespawnDelaySeconds),
+                MaxPlayers = Mathf.Clamp(m_MaxPlayers, 2, DefaultMaxPlayers)
+            };
+        }
+
+        private float GetConfiguredDurationOrDefault()
+        {
+            return TryGetMatchConfig(out ServerMatchConfig config)
+                ? config.DurationSeconds
+                : DefaultMatchDurationSeconds;
+        }
+
+        private void LogClientMatchConfigOnce()
+        {
+            if (_clientMatchConfigLogged || !TryGetMatchConfig(out ServerMatchConfig config))
+            {
+                return;
+            }
+
+            _clientMatchConfigLogged = true;
+            Debug.Log(
+                $"[Client][MatchConfig] Received duration={config.DurationSeconds:0.##}s, " +
+                $"respawn={config.RespawnDelaySeconds:0.##}s, maxPlayers={config.MaxPlayers}.");
+        }
+
+        private void LogServerScoreContractOnce(DynamicBuffer<PlayerScoreEntry> scores)
+        {
+            if (_serverScoreContractLogged || scores.Length == 0)
+            {
+                return;
+            }
+
+            _serverScoreContractLogged = true;
+            LogScoreContract("Server", scores[0]);
+        }
+
+        private void LogClientScoreContractOnce()
+        {
+            if (_clientScoreContractLogged)
+            {
+                return;
+            }
+
+            var scores = GhostGameObject.GetGhostDynamicBuffer<PlayerScoreEntry>();
+            if (scores.Length == 0)
+            {
+                return;
+            }
+
+            _clientScoreContractLogged = true;
+            LogScoreContract("Client", scores[0]);
+        }
+
+        private static void LogScoreContract(string source, PlayerScoreEntry score)
+        {
+            Debug.Log(
+                $"[{source}][ScoreContract] player={score.PlayerName}, kills={score.Kills}, " +
+                $"accidents={score.Accidents}, points={score.Points}.");
         }
 
         private void StartServerMatch()
         {
             _serverMatchStarted = true;
-            _serverRemainingTime = Mathf.Max(1f, m_MatchDurationSeconds);
+            _serverRemainingTime = ReadGhostComponentData<ServerMatchConfig>().DurationSeconds;
             _serverSyncTimer = 0f;
             PublishMatchState(MatchPhase.Running);
 
@@ -510,6 +1114,12 @@ namespace Gameplay.Leaderboard
                 _clientMatchPhase = (MatchPhase)matchState.Phase;
             }
 
+            if (_clientMatchPhase != MatchPhase.Finished)
+            {
+                _clientMatchFinishedLogged = false;
+                _clientRematchVoteRequestPending = false;
+            }
+
             if (_clientMatchPhase == MatchPhase.Running)
             {
                 _clientRemainingTime = Mathf.Max(0f, _clientRemainingTime - deltaTime);
@@ -530,34 +1140,41 @@ namespace Gameplay.Leaderboard
                 return;
             }
 
-            int topKills = int.MinValue;
+            int topPoints = int.MinValue;
             for (int i = 0; i < scores.Length; i++)
             {
-                topKills = Mathf.Max(topKills, scores[i].Kills);
+                topPoints = Mathf.Max(topPoints, scores[i].Points);
             }
 
-            int winnerCount = 0;
-            var winnerNames = new StringBuilder();
+            int leaderCount = 0;
+            var leaderNames = new StringBuilder();
             for (int i = 0; i < scores.Length; i++)
             {
                 PlayerScoreEntry entry = scores[i];
-                if (entry.Kills != topKills)
+                if (entry.Points != topPoints)
                 {
                     continue;
                 }
 
-                if (winnerCount > 0)
+                if (leaderCount > 0)
                 {
-                    winnerNames.Append(", ");
+                    leaderNames.Append(", ");
                 }
 
-                winnerNames.Append(entry.PlayerName.ToString());
-                winnerCount++;
+                leaderNames.Append(entry.PlayerName.ToString());
+                leaderCount++;
             }
 
-            string resultType = winnerCount > 1 ? "shared victory" : "victory";
-            Debug.Log(
-                $"[{source}][Match] Match finished. Top score: {topKills}. {resultType}: {winnerNames}.");
+            if (leaderCount > 1)
+            {
+                Debug.Log(
+                    $"[{source}][Match] Match finished. Top points: {topPoints}. Draw: {leaderNames}.");
+            }
+            else
+            {
+                Debug.Log(
+                    $"[{source}][Match] Match finished. Top points: {topPoints}. Winner: {leaderNames}.");
+            }
         }
 
         private static string FormatTime(float seconds)

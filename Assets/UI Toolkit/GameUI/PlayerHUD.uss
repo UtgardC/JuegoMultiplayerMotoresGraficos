@@ -29,7 +29,7 @@
     flex-direction: row;
 }
 
-#match-kills-label,
+#match-points-label,
 #match-top-label {
     color: white;
     font-size: 17px;
@@ -39,7 +39,7 @@
     flex-basis: 0px;
 }
 
-#match-kills-label {
+#match-points-label {
     -unity-text-align: middle-left;
 }
 
@@ -55,8 +55,9 @@
     right: 0;
     display: none;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
+    padding-top: 80px;
     background-color: rgba(0, 0, 0, 0.82);
 }
 

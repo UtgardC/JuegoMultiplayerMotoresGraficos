@@ -6,7 +6,6 @@
                 <ui:VisualElement name="InGamePanel" picking-mode="Ignore">
                     <ui:Button text="Resume" name="ResumeButton" tabindex="0" selectable="false" focusable="false"/>
                     <ui:Button text="Main Menu" name="MainMenuButton" tabindex="1"/>
-                    <ui:Button text="Quit" name="QuitButton" tabindex="2"/>
                 </ui:VisualElement>
             </ui:VisualElement>
         </ui:VisualElement>

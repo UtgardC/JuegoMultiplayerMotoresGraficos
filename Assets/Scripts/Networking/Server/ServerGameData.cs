@@ -12,7 +12,6 @@ namespace Unity.MP_FPS
     {
         public Entity PlayerEntity;
         public FixedString64Bytes PlayerName;
-        public int CharacterIndex;
     }
     
     /// <summary>

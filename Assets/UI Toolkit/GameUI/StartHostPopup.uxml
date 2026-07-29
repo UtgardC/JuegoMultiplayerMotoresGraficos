@@ -4,11 +4,14 @@
         <ui:VisualElement name="Container" picking-mode="Ignore" class="container">
             <ui:VisualElement name="UIWrapper" picking-mode="Ignore">
                 <ui:VisualElement name="ConnectionPanel" picking-mode="Ignore">
-                    <ui:VisualElement name="IPContainer" picking-mode="Ignore" class="section-separator">
+                    <ui:Label text="Start Direct Host" name="Title" picking-mode="Ignore" style="font-size: 32px; margin-bottom: 12px;" />
+                    <ui:Label text="Hosts a match over this machine's IP and port for players on the same local or virtual network." name="DirectHostDescription" picking-mode="Ignore" class="section-separator" style="white-space: normal;" />
+                    <ui:VisualElement name="HostConnectionSettings" picking-mode="Ignore" class="section-separator">
                         <ui:Label text="Port" name="PortLabel" picking-mode="Ignore" />
                         <ui:TextField name="PortField" tabindex="6" value="7979" />
                     </ui:VisualElement>
-                    <ui:Button text="Start" name="StartButton" tabindex="11" />
+                    <ui:RadioButtonGroup label="Match Duration" choices="2 minutes,5 minutes,10 minutes" value="1" name="MatchDurationOption" class="section-separator" />
+                    <ui:Button text="Start as Direct Host" name="StartButton" tabindex="11" />
                     <ui:Button text="Cancel" name="CancelButton" tabindex="11" />
                 </ui:VisualElement>
             </ui:VisualElement>

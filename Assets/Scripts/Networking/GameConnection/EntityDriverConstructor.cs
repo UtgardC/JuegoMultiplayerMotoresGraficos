@@ -76,11 +76,10 @@ namespace Unity.MP_FPS
         public void CreateServerDriver(World world, ref NetworkDriverStore driverStore, NetDebug netDebug)
         {
 #if UNITY_EDITOR || !UNITY_WEBGL
-            const int expectedMaxPlayerCount = 1000;
+            const int expectedMessagesPerPlayer = 16;
             var networkSettings = GameNetworkSettings(
-                sendQueueCapacity: expectedMaxPlayerCount * 4,
-                receiveQueueCapacity: expectedMaxPlayerCount * 16 // This is how many incoming messages per player
-                // the server can cache.
+                sendQueueCapacity: GameManager.MaxPlayers * 4,
+                receiveQueueCapacity: GameManager.MaxPlayers * expectedMessagesPerPlayer
             );
 
             // Ipc driver is not needed unless we are self-connecting.

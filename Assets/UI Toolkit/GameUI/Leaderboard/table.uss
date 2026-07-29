@@ -1,5 +1,100 @@
+.leaderboard-root {
+    flex-grow: 1;
+    align-self: stretch;
+    justify-content: center;
+    align-items: center;
+    align-content: stretch;
+}
+
+.leaderboard-root.match-finished {
+    justify-content: flex-end;
+    padding-bottom: 72px;
+}
+
 .score-table {
     background-color: rgba(30, 30, 30, 0.9);
     border-radius: 8px;
     padding: 8px;
+}
+
+.final-rematch-controls {
+    display: none;
+    flex-shrink: 0;
+    align-items: center;
+    margin-top: 12px;
+    margin-bottom: 8px;
+}
+
+.leaderboard-root.match-finished .final-rematch-controls {
+    display: flex;
+}
+
+.rematch-status {
+    color: rgb(230, 230, 230);
+    font-size: 18px;
+    -unity-text-align: middle-center;
+}
+
+.rematch-countdown {
+    min-height: 27px;
+    margin-top: 3px;
+    color: rgb(255, 211, 92);
+    font-size: 21px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+.final-actions-row {
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    margin-top: 7px;
+}
+
+.final-action-button {
+    align-self: center;
+    min-width: 240px;
+    height: 52px;
+    margin-left: 8px;
+    margin-right: 8px;
+    color: white;
+    border-radius: 5px;
+    font-size: 19px;
+    -unity-font-style: bold;
+}
+
+.final-rematch-button {
+    background-color: rgb(43, 93, 70);
+}
+
+.final-rematch-button:hover {
+    background-color: rgb(55, 119, 89);
+}
+
+.final-rematch-button:active {
+    background-color: rgb(31, 69, 51);
+}
+
+.final-rematch-button.selected {
+    background-color: rgb(127, 85, 38);
+}
+
+.final-rematch-button.selected:hover {
+    background-color: rgb(155, 104, 47);
+}
+
+.final-exit-button {
+    background-color: rgb(58, 72, 92);
+}
+
+.final-exit-button:hover {
+    background-color: rgb(78, 98, 126);
+}
+
+.final-exit-button:active {
+    background-color: rgb(42, 53, 69);
+}
+
+.final-action-button:disabled {
+    opacity: 0.55;
 }

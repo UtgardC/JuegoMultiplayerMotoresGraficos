@@ -216,6 +216,8 @@ MonoBehaviour:
   m_Animator_1P: {fileID: 1312274706370647420}
   m_Animator_3P: {fileID: 9034346848951870918}
   m_EnableAnimationLogging: 0
+  m_EnableLocomotionDiagnostics: 1
+  m_LocomotionDiagnosticInterval: 0.5
 --- !u!114 &5189483525945704937
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -257,20 +259,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d6eb1f3325185fc43a4bb6f3d95ff636, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PredictedPlayerControllerConstsAuthoring
-  <WalkSpeed>k__BackingField: 6
-  <SprintSpeed>k__BackingField: 10
+  <WalkSpeed>k__BackingField: 10
   <WalkRotationSmoothTime>k__BackingField: 0.1
   <WalkAnimationMotionScale>k__BackingField: 0.4
-  <SprintRotationSmoothTime>k__BackingField: 0.08
   <WalkSpeedChangeRate>k__BackingField: 10
-  <SprintSpeedChangeRate>k__BackingField: 10
-  <SprintLandingSpeedMultiplier>k__BackingField: 0.6
-  <SprintAnimationMotionScale>k__BackingField: 2
   <JumpHeight>k__BackingField: 1.2
   <DoubleJumpHeight>k__BackingField: 1.2
-  <DodgeSpeed>k__BackingField: 14
-  <DodgeDuration>k__BackingField: 0.18
-  <DodgeUpwardSpeed>k__BackingField: 3
+  <DashSpeed>k__BackingField: 16
+  <DashDuration>k__BackingField: 0.18
+  <DashUpwardSpeed>k__BackingField: 3
   <Gravity>k__BackingField: -16
   <TerminalVelocity>k__BackingField: -250
   <StandingFallSpeed>k__BackingField: -3.75

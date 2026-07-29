@@ -56,9 +56,10 @@ public class FirstPersonController : MonoBehaviour
             JumpTrigger = 1 << 6,
             LandTrigger = 1 << 7,
             AirJumpUsed = 1 << 8,
-            AirDodgeUsed = 1 << 9,
+            AirDashUsed = 1 << 9,
             JumpInputConsumed = 1 << 10,
-            JumpPadLaunchConsumed = 1 << 11
+            JumpPadLaunchConsumed = 1 << 11,
+            JumpPadMomentumActive = 1 << 12
         }
 
         //WARNING WARNING: Adding more members to this struct might break network serialisation speak to Claire/Andy B
@@ -130,10 +131,10 @@ public class FirstPersonController : MonoBehaviour
         }
 
         [GhostField(SendData = false)]
-        public bool AirDodgeUsed
+        public bool AirDashUsed
         {
-            get => (StateFlags & (uint)StateFlag.AirDodgeUsed) != 0;
-            set => SetFlag(StateFlag.AirDodgeUsed, value);
+            get => (StateFlags & (uint)StateFlag.AirDashUsed) != 0;
+            set => SetFlag(StateFlag.AirDashUsed, value);
         }
 
         [GhostField(SendData = false)]
@@ -150,6 +151,13 @@ public class FirstPersonController : MonoBehaviour
             set => SetFlag(StateFlag.JumpPadLaunchConsumed, value);
         }
 
+        [GhostField(SendData = false)]
+        public bool JumpPadMomentumActive
+        {
+            get => (StateFlags & (uint)StateFlag.JumpPadMomentumActive) != 0;
+            set => SetFlag(StateFlag.JumpPadMomentumActive, value);
+        }
+
         public quaternion CurrentRotation;
         public float3 CurrentPosition;
         public float3 GroundNormal;
@@ -163,8 +171,8 @@ public class FirstPersonController : MonoBehaviour
         public float PitchDegrees;
         public float MovementSpeed;
         public float JumpFallSpeed;
-        public float3 DodgeDirection;
-        public float DodgeTimeRemaining;
+        public float3 DashDirection;
+        public float DashTimeRemaining;
         public float AnimatorTargetSpeed; // _animIDSpeed
         public float AnimatorTargetSpeedChangeRate;
         public float JumpTimeoutDelta;
@@ -200,8 +208,8 @@ public class FirstPersonController : MonoBehaviour
             CurrentRotation = worldRotation;
             MovementRequest = float3.zero;
             MovementSpeed = 0f;
-            DodgeDirection = float3.zero;
-            DodgeTimeRemaining = 0f;
+            DashDirection = float3.zero;
+            DashTimeRemaining = 0f;
 
             Quaternion rot = worldRotation;
             PitchDegrees = rot.eulerAngles.y;
@@ -220,13 +228,12 @@ public class FirstPersonController : MonoBehaviour
         }
 
         public StateConsts Walk;
-        public StateConsts Sprint;
 
         public float JumpHeight;
         public float DoubleJumpHeight;
-        public float DodgeSpeed;
-        public float DodgeDuration;
-        public float DodgeUpwardSpeed;
+        public float DashSpeed;
+        public float DashDuration;
+        public float DashUpwardSpeed;
         public float Gravity;
         public float StandingFallSpeed;
         public float JumpTimeout;
@@ -283,6 +290,37 @@ public class FirstPersonController : MonoBehaviour
     public float CachedJumpFallSpeed { get; private set; }
     public float CachedFallHeight { get; private set; }
 
+    private struct MoveGroundContact
+    {
+        public bool IsValid;
+        public Collider Collider;
+        public Vector3 Normal;
+        public PhysicsMaterial SurfaceMaterial;
+        public float UpDot;
+    }
+
+    private CollisionFlags m_LastMoveCollisionFlags;
+    private LayerMask m_CurrentMoveGroundLayers;
+    private MoveGroundContact m_LastMoveGroundContact;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    [Header("Development Diagnostics")]
+    [SerializeField]
+    [Tooltip("Logs state transitions and periodic long-fall samples without changing movement.")]
+    private bool m_EnableLocomotionDiagnostics = true;
+
+    [SerializeField, Min(0.1f)]
+    [Tooltip("Minimum time in seconds between periodic samples during a long fall.")]
+    private float m_LocomotionDiagnosticInterval = 0.5f;
+
+    private bool m_HasLocomotionDiagnosticSample;
+    private MovementType m_LastDiagnosticMovementType;
+    private float m_LastDiagnosticJumpFallSpeed;
+    private float m_NextLongFallDiagnosticTime;
+    private float3 m_LastRequestedMovement;
+    private float3 m_LastAppliedMovement;
+#endif
+
 #if UNITY_EDITOR || DEBUG
     private MovementType m_PrevMovementType;
 #endif
@@ -312,7 +350,7 @@ public class FirstPersonController : MonoBehaviour
         in float3 accumulatedMovement, float deltaTime)
     {
         ApplyMove(ref state, consts, accumulatedMovement, deltaTime);
-        GroundedCheck(ref state, consts);
+        GroundedCheck(ref state, consts, hasCurrentMoveSample: true);
 
         // cache latest values for access outside of entity data
         CachedJumpFallSpeed = state.JumpFallSpeed;
@@ -366,6 +404,8 @@ public class FirstPersonController : MonoBehaviour
         public Vector3 FlattestHitPoint => m_FlattestHit.point;
         public Vector3 FlattestHitNormal => m_FlattestHit.normal;
         public Collider FlattestHitCollider => m_FlattestHit.collider;
+        public float FlattestHitDistance => m_FlattestHit.distance;
+        public float FlattestHitDot => m_FlattestHitDot;
         public PhysicsMaterial ClosestHitSurfaceType => m_ClosestHit.collider.sharedMaterial;
 
         public GroundCollisionVariables(RaycastHit closestHit, RaycastHit flattestHit, float flattestHitDot)
@@ -479,9 +519,33 @@ public class FirstPersonController : MonoBehaviour
         }
     }
 
-    public void GroundedCheck(ref ControllerState state, in ControllerConsts consts)
+    public void GroundedCheck(ref ControllerState state, in ControllerConsts consts,
+        bool hasCurrentMoveSample = false)
     {
-        bool isGrounded = UpdateGround(state, consts, out var groundCollision);
+        if (!hasCurrentMoveSample)
+        {
+            m_LastMoveCollisionFlags = CollisionFlags.None;
+            m_LastMoveGroundContact = default;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            m_LastRequestedMovement = float3.zero;
+            m_LastAppliedMovement = float3.zero;
+#endif
+        }
+
+        bool groundedByProbe = UpdateGround(state, consts, out var groundCollision);
+        bool groundedByMove = hasCurrentMoveSample &&
+                              state.MovementType != MovementType.Jumping &&
+                              state.JumpFallSpeed <= 0f &&
+                              (m_LastMoveCollisionFlags & CollisionFlags.Below) != 0 &&
+                              m_LastMoveGroundContact.IsValid;
+        bool isGrounded = groundedByProbe || groundedByMove;
+
+        Vector3 resolvedGroundNormal = groundedByProbe
+            ? groundCollision.FlattestHitNormal
+            : m_LastMoveGroundContact.Normal;
+        PhysicsMaterial resolvedGroundMaterial = groundedByProbe
+            ? groundCollision.ClosestHitSurfaceType
+            : m_LastMoveGroundContact.SurfaceMaterial;
 
         if (isGrounded && state.MovementType == MovementType.Falling)
         {
@@ -510,11 +574,12 @@ public class FirstPersonController : MonoBehaviour
         if (isGrounded)
         {
             state.AirJumpUsed = false;
-            state.AirDodgeUsed = false;
-            state.DodgeTimeRemaining = 0f;
-            state.DodgeDirection = float3.zero;
-            state.GroundNormal = groundCollision.FlattestHitNormal;
-            GroundPhysicsMaterial = groundCollision.ClosestHitSurfaceType;
+            state.AirDashUsed = false;
+            state.JumpPadMomentumActive = false;
+            state.DashTimeRemaining = 0f;
+            state.DashDirection = float3.zero;
+            state.GroundNormal = resolvedGroundNormal;
+            GroundPhysicsMaterial = resolvedGroundMaterial;
 
         }
         else
@@ -524,7 +589,98 @@ public class FirstPersonController : MonoBehaviour
         }
 
         UpdateJumpPadTrigger(ref state);
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        LogLocomotionDiagnostics(state, isGrounded, groundedByProbe, groundedByMove,
+            resolvedGroundNormal, groundCollision);
+#endif
     }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    private void LogLocomotionDiagnostics(in ControllerState state, bool isGrounded,
+        bool groundedByProbe, bool groundedByMove, in Vector3 resolvedGroundNormal,
+        in GroundCollisionVariables groundCollision)
+    {
+        if (!m_EnableLocomotionDiagnostics)
+        {
+            m_HasLocomotionDiagnosticSample = false;
+            return;
+        }
+
+        bool initialSample = !m_HasLocomotionDiagnosticSample;
+        bool stateChanged = m_HasLocomotionDiagnosticSample &&
+                            state.MovementType != m_LastDiagnosticMovementType;
+        bool verticalSpeedIncreasedDuringFall = m_HasLocomotionDiagnosticSample &&
+                                                m_LastDiagnosticMovementType == MovementType.Falling &&
+                                                state.MovementType == MovementType.Falling &&
+                                                state.JumpFallSpeed >
+                                                m_LastDiagnosticJumpFallSpeed + 0.25f;
+        bool periodicLongFallSample = state.MovementType == MovementType.Falling &&
+                                      state.FallHeight >= 5f &&
+                                      Time.unscaledTime >= m_NextLongFallDiagnosticTime;
+        bool landedWithoutMoveBelow = stateChanged &&
+                                      m_LastDiagnosticMovementType == MovementType.Falling &&
+                                      state.MovementType == MovementType.Standing &&
+                                      (m_LastMoveCollisionFlags & CollisionFlags.Below) == 0;
+
+        if (initialSample || stateChanged || verticalSpeedIncreasedDuringFall ||
+            periodicLongFallSample || landedWithoutMoveBelow)
+        {
+            string reason = initialSample
+                ? "initial"
+                : landedWithoutMoveBelow
+                    ? "landing-without-CollisionFlags.Below"
+                    : stateChanged
+                        ? $"state:{m_LastDiagnosticMovementType}->{state.MovementType}"
+                        : verticalSpeedIncreasedDuringFall
+                            ? $"fall-speed-increase:{m_LastDiagnosticJumpFallSpeed:F3}->{state.JumpFallSpeed:F3}"
+                            : "long-fall";
+
+            string simulation = ServerPlayerMovementSystem.PlayerMovementActive
+                ? $"server:{ServerPlayerMovementSystem.PlayerMovementTick}"
+                : $"prediction:{PlayerPredictionSystem.PlayerMovementTick}";
+            string role = m_PlayerGhost != null ? m_PlayerGhost.Role.ToString() : "unknown";
+            Collider resolvedGroundCollider = groundedByProbe
+                ? groundCollision.FlattestHitCollider
+                : groundedByMove
+                    ? m_LastMoveGroundContact.Collider
+                    : null;
+            string groundCollider = resolvedGroundCollider != null ? resolvedGroundCollider.name : "none";
+            string groundSource = groundedByProbe && groundedByMove
+                ? "probe+move"
+                : groundedByProbe
+                    ? "probe"
+                    : groundedByMove
+                        ? "move"
+                        : "none";
+            Vector3 groundNormal = isGrounded ? resolvedGroundNormal : Vector3.up;
+            float groundDistance = groundedByProbe ? groundCollision.FlattestHitDistance : -1f;
+            float groundDot = groundedByProbe
+                ? groundCollision.FlattestHitDot
+                : groundedByMove
+                    ? m_LastMoveGroundContact.UpDot
+                    : -1f;
+
+            Debug.Log(
+                $"[LocomotionDiagnostics] reason={reason} object={name} role={role} simulation={simulation} " +
+                $"frame={Time.frameCount} y={state.CurrentPosition.y:F3} verticalSpeed={state.JumpFallSpeed:F3} " +
+                $"fallHeight={state.FallHeight:F3} state={state.MovementType} previousState={state.PreviousMovementType} " +
+                $"grounded={isGrounded} groundSource={groundSource} groundCollider={groundCollider} " +
+                $"groundNormal={groundNormal.ToString("F3")} " +
+                $"groundDot={groundDot:F3} groundDistance={groundDistance:F3} collisionFlags={m_LastMoveCollisionFlags} " +
+                $"requestedMove={((Vector3)m_LastRequestedMovement).ToString("F3")} " +
+                $"appliedMove={((Vector3)m_LastAppliedMovement).ToString("F3")}",
+                this);
+
+            m_NextLongFallDiagnosticTime =
+                Time.unscaledTime + Mathf.Max(0.1f, m_LocomotionDiagnosticInterval);
+        }
+
+        m_HasLocomotionDiagnosticSample = true;
+        m_LastDiagnosticMovementType = state.MovementType;
+        m_LastDiagnosticJumpFallSpeed = state.JumpFallSpeed;
+    }
+#endif
 
     private void UpdateJumpPadTrigger(ref ControllerState state)
     {
@@ -541,7 +697,7 @@ public class FirstPersonController : MonoBehaviour
         }
 
         state.JumpPadLaunchConsumed = true;
-        LaunchFromJumpPad(ref state, jumpPad.LaunchSpeed);
+        LaunchFromJumpPad(ref state, (float3)jumpPad.LaunchVelocity);
     }
 
     private bool TryGetOverlappingJumpPad(in ControllerState state, out JumpPad jumpPad)
@@ -581,22 +737,29 @@ public class FirstPersonController : MonoBehaviour
         return false;
     }
 
-    private static void LaunchFromJumpPad(ref ControllerState state, float launchSpeed)
+    private static void LaunchFromJumpPad(ref ControllerState state, in float3 launchVelocity)
     {
-        state.JumpFallSpeed = launchSpeed;
+        float3 horizontalVelocity = launchVelocity;
+        horizontalVelocity.y = 0f;
+
+        state.MovementRequest = horizontalVelocity;
+        state.MovementSpeed = math.length(horizontalVelocity);
+        state.JumpPadMomentumActive = math.lengthsq(horizontalVelocity) > 0.0001f;
+        state.JumpFallSpeed = launchVelocity.y;
         state.AirJumpUsed = false;
-        state.AirDodgeUsed = false;
-        state.DodgeTimeRemaining = 0f;
-        state.DodgeDirection = float3.zero;
+        state.AirDashUsed = false;
+        state.DashTimeRemaining = 0f;
+        state.DashDirection = float3.zero;
         state.FallHeight = 0f;
         state.FallTimeoutDelta = 0f;
 
-        state.Jump = true;
-        state.Fall = false;
+        bool launchesUpward = launchVelocity.y >= 0f;
+        state.Jump = launchesUpward;
+        state.Fall = !launchesUpward;
         state.Land = false;
-        state.JumpTriggered = true;
+        state.JumpTriggered = launchesUpward;
         state.LandTriggered = false;
-        SetMovementType(ref state, MovementType.Jumping);
+        SetMovementType(ref state, launchesUpward ? MovementType.Jumping : MovementType.Falling);
     }
 
     public void ApplyInterpolatedClientState(ref ControllerState state,
@@ -696,6 +859,9 @@ public class FirstPersonController : MonoBehaviour
                 Debug.Log($"[ANIMATION] Firing LAND trigger at Tick: {ghostState.LastLandTick.ToString()}");
             }
 
+            // A jump trigger emitted while already in JumpLoop can otherwise remain
+            // queued and restart the air state after the landing transition.
+            animator.ResetTrigger(AnimationParameters.Jump);
             animator.SetTrigger(AnimationParameters.Land);
             _lastAnimatedLandTick = ghostState.LastLandTick;
         }
@@ -785,7 +951,7 @@ public class FirstPersonController : MonoBehaviour
     }
 
     private static void GetStateConsts(out ControllerConsts.StateConsts stateConsts, ref ControllerState state,
-        in PlayerInput input, in ControllerConsts consts, float deltaTime)
+        in ControllerConsts consts, float deltaTime)
     {
         stateConsts.Speed = 0f;
         stateConsts.RotationSmoothTime = 0f;
@@ -805,7 +971,7 @@ public class FirstPersonController : MonoBehaviour
                 case MovementType.Standing:
                 case MovementType.Jumping:
                 case MovementType.Falling:
-                    stateConsts = IsSprintActive(state, input) ? consts.Sprint : consts.Walk;
+                    stateConsts = consts.Walk;
                     break;
                 default:
                     Debug.LogError(
@@ -813,14 +979,6 @@ public class FirstPersonController : MonoBehaviour
                     break;
             }
         }
-    }
-
-    public static bool IsSprintActive(in ControllerState state, in PlayerInput input)
-    {
-        // Reloading keeps priority. Once it finishes, a held sprint input becomes active.
-        return !state.IsReloadingState &&
-               input.Sprint &&
-               math.lengthsq(input.MoveInput) >= k_MoveInputDeadzone * k_MoveInputDeadzone;
     }
 
     private static float3 CalculateMovementFromInput(ref ControllerState state, in PlayerInput input)
@@ -858,9 +1016,9 @@ public class FirstPersonController : MonoBehaviour
         state.TimeInState += deltaTime;
 
         AccumulateJumpAndGravity(ref state, input, consts, deltaTime);
-        bool isDodging = AccumulateDodge(ref state, input, consts, deltaTime);
+        bool isDashing = AccumulateDash(ref state, input, consts, deltaTime);
 
-        GetStateConsts(out var stateConsts, ref state, in input, in consts, deltaTime);
+        GetStateConsts(out var stateConsts, ref state, in consts, deltaTime);
 
         float inputMagnitude = math.length(input.MoveInput);
 
@@ -877,15 +1035,21 @@ public class FirstPersonController : MonoBehaviour
         currentHorizontalVelocity.y = 0f;
 
         float3 horizontalVelocity;
-        if (isDodging)
+        if (isDashing)
         {
-            // The initial impulse stays cardinal and unsteerable.
-            horizontalVelocity = state.DodgeDirection * consts.DodgeSpeed;
+            // The initial impulse stays locked to the selected direction.
+            horizontalVelocity = state.DashDirection * consts.DashSpeed;
+        }
+        else if (state.JumpPadMomentumActive)
+        {
+            // Jump pads define a ballistic launch velocity. Do not feed that
+            // velocity through normal walking acceleration while airborne.
+            horizontalVelocity = currentHorizontalVelocity;
         }
         else
         {
             // Preserve the previous horizontal velocity, then smoothly converge on
-            // the new input. This provides acceleration, braking and a dodge tail.
+            // the new input. This provides acceleration, braking and a dash tail.
             float blendAlpha = math.saturate(deltaTime * stateConsts.SpeedChangeRate);
             horizontalVelocity = math.lerp(currentHorizontalVelocity, targetHorizontalVelocity, blendAlpha);
 
@@ -902,7 +1066,7 @@ public class FirstPersonController : MonoBehaviour
         bool hasHorizontalMovement = math.lengthsq(horizontalVelocity) > 0.0001f;
         state.AnimatorTargetSpeedChangeRate = stateConsts.SpeedChangeRate;
         state.AnimatorTargetSpeed = hasHorizontalMovement
-            ? (isDodging ? consts.Sprint.Speed : stateConsts.Speed)
+            ? (isDashing ? consts.DashSpeed : stateConsts.Speed)
             : 0f;
         state.AnimatorMotionSpeed = hasHorizontalMovement ? state.MovementSpeed : 1f; //play the idle at 1x
 
@@ -953,6 +1117,15 @@ public class FirstPersonController : MonoBehaviour
             ApplyPosImmediate(state);
         }
 
+        m_LastMoveCollisionFlags = CollisionFlags.None;
+        m_CurrentMoveGroundLayers = consts.GroundLayers;
+        m_LastMoveGroundContact = default;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        Vector3 diagnosticMoveStart = transform.position;
+        m_LastRequestedMovement = accumulatedMovement;
+#endif
+
         bool allowMove = math.lengthsq(accumulatedMovement) > 0f;
         if (allowMove)
         {
@@ -964,9 +1137,13 @@ public class FirstPersonController : MonoBehaviour
             if (m_Controller != null && m_Controller.enabled && gameObject.activeInHierarchy)
             {
                 // just apply our move as normal
-                m_Controller.Move(movementToApply);
+                m_LastMoveCollisionFlags = m_Controller.Move(movementToApply);
             }
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        m_LastAppliedMovement = (float3)(transform.position - diagnosticMoveStart);
+#endif
 
         // apply rotation
         transform.rotation = state.CurrentRotation;
@@ -998,13 +1175,31 @@ public class FirstPersonController : MonoBehaviour
 #endif
     }
 
-#if ENABLE_MOVEMENT_DIAGNOSTICS
     public void OnControllerColliderHit(ControllerColliderHit hit)
     {
-        Debug.Log($"[{UnityEngine.Time.frameCount}] OnControllerColliderHit hit {hit.collider.name} ghost = {(GhostGameObject.TryFindGhostGameObject(hit.gameObject, out var ghost) ? ghost.name : "null")}");
-    }
+        if (hit.collider != null &&
+            (m_CurrentMoveGroundLayers.value & (1 << hit.gameObject.layer)) != 0 &&
+            (!GhostGameObject.TryFindGhostGameObject(hit.gameObject, out var contactGhost) ||
+             GhostGameObject.BroadClientServerRolesMatch(contactGhost.Role, PlayerGhost.Role)))
+        {
+            float upDot = math.dot(hit.normal, k_UpVector);
+            if (upDot > 0f && (!m_LastMoveGroundContact.IsValid || upDot > m_LastMoveGroundContact.UpDot))
+            {
+                m_LastMoveGroundContact = new MoveGroundContact
+                {
+                    IsValid = true,
+                    Collider = hit.collider,
+                    Normal = hit.normal,
+                    SurfaceMaterial = hit.collider.sharedMaterial,
+                    UpDot = upDot
+                };
+            }
+        }
 
+#if ENABLE_MOVEMENT_DIAGNOSTICS
+        Debug.Log($"[{UnityEngine.Time.frameCount}] OnControllerColliderHit hit {hit.collider.name} ghost = {(GhostGameObject.TryFindGhostGameObject(hit.gameObject, out var ghost) ? ghost.name : "null")}");
 #endif
+    }
 
     private void HandleFirstPersonFootstepSFX(ControllerState state)
     {
@@ -1102,33 +1297,34 @@ public class FirstPersonController : MonoBehaviour
         }
     }
 
-    private static bool AccumulateDodge(ref ControllerState state, in PlayerInput input,
+    private static bool AccumulateDash(ref ControllerState state, in PlayerInput input,
         in ControllerConsts consts, float deltaTime)
     {
-        if (input.Dodge && !state.AirDodgeUsed && math.lengthsq(input.DodgeDirection) > math.EPSILON)
+        if (input.Dash && !state.AirDashUsed && math.lengthsq(input.DashDirection) > math.EPSILON)
         {
-            float3 localDirection = math.normalizesafe(new float3(input.DodgeDirection.x, 0f,
-                input.DodgeDirection.y));
+            float3 localDirection = math.normalizesafe(new float3(input.DashDirection.x, 0f,
+                input.DashDirection.y));
             quaternion lookRotation = quaternion.RotateY(math.radians(input.LookYawPitchDegrees.x));
             float3 worldDirection = math.mul(lookRotation, localDirection);
             worldDirection.y = 0f;
 
-            state.DodgeDirection = math.normalizesafe(worldDirection);
-            state.DodgeTimeRemaining = consts.DodgeDuration;
-            state.AirDodgeUsed = true;
-            state.JumpFallSpeed = math.max(state.JumpFallSpeed, consts.DodgeUpwardSpeed);
+            state.DashDirection = math.normalizesafe(worldDirection);
+            state.DashTimeRemaining = consts.DashDuration;
+            state.AirDashUsed = true;
+            state.JumpPadMomentumActive = false;
+            state.JumpFallSpeed = consts.DashUpwardSpeed;
             state.Jump = true;
             state.Fall = false;
             SetMovementType(ref state, MovementType.Jumping);
         }
 
-        bool isDodging = state.DodgeTimeRemaining > 0f;
-        if (isDodging)
+        bool isDashing = state.DashTimeRemaining > 0f;
+        if (isDashing)
         {
-            state.DodgeTimeRemaining = math.max(0f, state.DodgeTimeRemaining - deltaTime);
+            state.DashTimeRemaining = math.max(0f, state.DashTimeRemaining - deltaTime);
         }
 
-        return isDodging;
+        return isDashing;
     }
 
     private static void ClearFallingState(ref ControllerState state)

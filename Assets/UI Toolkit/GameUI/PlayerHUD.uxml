@@ -3,7 +3,7 @@
     <ui:VisualElement name="match-info-container" picking-mode="Ignore">
         <ui:Label name="match-timer-label" text="05:00"/>
         <ui:VisualElement name="match-score-row" picking-mode="Ignore">
-            <ui:Label name="match-kills-label" text="KILLS: 0"/>
+            <ui:Label name="match-points-label" text="POINTS: 0"/>
             <ui:Label name="match-top-label" text="TOP: 0"/>
         </ui:VisualElement>
     </ui:VisualElement>
