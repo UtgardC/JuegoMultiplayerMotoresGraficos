@@ -43,10 +43,12 @@ namespace Gameplay.Leaderboard
         private bool _serverRestartPending;
         private bool _serverPlayerLifecycleResetCompleted;
         private uint _serverRestartSequence;
+        private uint _serverRoundSequence;
         private float _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
 
         private float _clientRemainingTime;
         private uint _lastClientSyncSequence;
+        private uint _clientLastLoggedRoundSequence;
         private MatchPhase _clientMatchPhase;
         private bool _clientClockInitialized;
         private bool _clientMatchFinishedLogged;
@@ -84,6 +86,7 @@ namespace Gameplay.Leaderboard
             [GhostField] public float RemainingTime;
             [GhostField] public byte Phase;
             [GhostField] public uint SyncSequence;
+            [GhostField] public uint RoundSequence;
         }
 
         public struct RematchState : IComponentData
@@ -504,6 +507,20 @@ namespace Gameplay.Leaderboard
                    config.MaxPlayers <= DefaultMaxPlayers;
         }
 
+        public bool TryGetMatchState(out MatchState state)
+        {
+            state = default;
+            if (GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated ||
+                !TryReadGhostComponentData(out state))
+            {
+                return false;
+            }
+
+            return state.SyncSequence != 0;
+        }
+
         public bool TryGetPointsSummary(int localNetworkId, out int localPoints, out int topPoints)
         {
             localPoints = 0;
@@ -895,11 +912,8 @@ namespace Gameplay.Leaderboard
             _serverMatchStarted = false;
             _serverRestartPending = true;
             _serverPlayerLifecycleResetCompleted = false;
-            _serverRestartSequence++;
-            if (_serverRestartSequence == 0)
-            {
-                _serverRestartSequence = 1;
-            }
+            AdvanceServerRoundSequence();
+            _serverRestartSequence = _serverRoundSequence;
             _serverRematchCountdownActive = false;
             _serverRematchReady = false;
             _serverRematchCountdownRemaining = RematchCountdownDurationSeconds;
@@ -1057,9 +1071,23 @@ namespace Gameplay.Leaderboard
             _serverMatchStarted = true;
             _serverRemainingTime = ReadGhostComponentData<ServerMatchConfig>().DurationSeconds;
             _serverSyncTimer = 0f;
+            AdvanceServerRoundSequence();
             PublishMatchState(MatchPhase.Running);
 
-            Debug.Log($"[Server][Match] Match started. Duration: {FormatTime(_serverRemainingTime)}.");
+            Debug.Log(
+                $"[Server][Match] Round {_serverRoundSequence} started. " +
+                $"Duration: {FormatTime(_serverRemainingTime)}.");
+        }
+
+        private void AdvanceServerRoundSequence()
+        {
+            _serverRoundSequence++;
+            if (_serverRoundSequence == 0)
+            {
+                _serverRoundSequence = 1;
+            }
+
+            Debug.Log($"[Server][RoundContract] round={_serverRoundSequence}.");
         }
 
         private void UpdateServerMatchClock(float deltaTime, DynamicBuffer<PlayerScoreEntry> scores)
@@ -1094,7 +1122,8 @@ namespace Gameplay.Leaderboard
             {
                 RemainingTime = _serverRemainingTime,
                 Phase = (byte)phase,
-                SyncSequence = _serverSyncSequence
+                SyncSequence = _serverSyncSequence,
+                RoundSequence = _serverRoundSequence
             });
         }
 
@@ -1112,6 +1141,15 @@ namespace Gameplay.Leaderboard
                 _lastClientSyncSequence = matchState.SyncSequence;
                 _clientRemainingTime = Mathf.Max(0f, matchState.RemainingTime);
                 _clientMatchPhase = (MatchPhase)matchState.Phase;
+            }
+
+            if (matchState.RoundSequence != 0 &&
+                matchState.RoundSequence != _clientLastLoggedRoundSequence)
+            {
+                _clientLastLoggedRoundSequence = matchState.RoundSequence;
+                Debug.Log(
+                    $"[Client][RoundContract] round={matchState.RoundSequence}, " +
+                    $"phase={(MatchPhase)matchState.Phase}.");
             }
 
             if (_clientMatchPhase != MatchPhase.Finished)

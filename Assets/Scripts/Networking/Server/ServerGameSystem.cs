@@ -235,10 +235,13 @@ namespace Unity.MP_FPS
             // Instantiate the player entity
             var playerEntity = ecb.Instantiate(playerEntityPrefabs.PlayerEntityPrefab);
 
-            const uint weaponId = 0;
+            // Keep the rifle as the temporary starting weapon until F7.8 switches
+            // the initial loadout to WeaponIds.Pistol.
+            const uint weaponId = WeaponIds.AssaultRifle;
             
             var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(weaponId);
             var magazineSize = weaponData != null ? weaponData.MagazineSize : 30; // Default to 30 if weapon not found
+            var weaponSlot = weaponData != null ? weaponData.Slot : (int)weaponId + 1;
 
             ecb.SetComponent(playerEntity, new GhostOwner { NetworkId = ownerNetworkId.Value });
             ecb.AddComponent(playerEntity, new PlayerClientCommandInputLookup { ClientCommandInputEntity = clientInputEntity });
@@ -249,6 +252,16 @@ namespace Unity.MP_FPS
                 CurrentHealth = 100f,
                 EquippedWeaponID = weaponId,
                 CurrentAmmo = magazineSize
+            });
+            ecb.SetComponent(playerEntity, new PlayerGhost.EquippedWeaponState
+            {
+                EquippedWeaponId = weaponId
+            });
+            ecb.AppendToBuffer(playerEntity, new PlayerGhost.OwnedWeaponState
+            {
+                WeaponId = weaponId,
+                Slot = weaponSlot,
+                Ammo = magazineSize
             });
             ecb.AddComponent(playerEntity, new PlayerCharacterInitialized());
             ecb.SetComponentEnabled<PlayerCharacterInitialized>(playerEntity, false);
@@ -288,6 +301,10 @@ namespace Unity.MP_FPS
             {
                 ecb.AddComponent(connectionEntity, new NetworkStreamInGame());
             }
+
+            Debug.Log(
+                $"[Server][OwnedWeapons] player={playerName}, count=1, " +
+                $"equipped={weaponId}, slot={weaponSlot}, ammo={magazineSize}.");
         }
 
         void HandlePlayerDeathAndRespawn(ref SystemState state, EntityCommandBuffer ecb)

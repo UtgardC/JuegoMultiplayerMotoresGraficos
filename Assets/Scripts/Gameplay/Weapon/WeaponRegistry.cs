@@ -6,16 +6,132 @@ namespace Unity.MP_FPS
     [CreateAssetMenu(fileName = "WeaponRegistry", menuName = "FPS Sample/Weapon Registry")]
     public class WeaponRegistry : ScriptableObject
     {
-        public List<WeaponData> Weapons;
+        public List<WeaponData> Weapons = new();
+
+        public bool UsesStableIds
+        {
+            get
+            {
+                if (Weapons == null || Weapons.Count <= 1)
+                {
+                    return true;
+                }
+
+                // Old registries predate WeaponId and deserialize every entry as zero.
+                // Any non-zero value signals the stable-ID schema.
+                for (int i = 0; i < Weapons.Count; i++)
+                {
+                    if (Weapons[i] != null && Weapons[i].WeaponId != 0)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
 
         public WeaponData GetWeaponData(uint weaponID)
         {
-            if (weaponID < Weapons.Count)
+            TryGetWeaponData(weaponID, out WeaponData weaponData);
+            return weaponData;
+        }
+
+        public bool TryGetWeaponData(uint weaponId, out WeaponData weaponData)
+        {
+            weaponData = null;
+            if (Weapons == null)
             {
-                return Weapons[(int)weaponID];
+                return false;
             }
 
-            return null; // or a default weapon
+            if (UsesStableIds)
+            {
+                for (int i = 0; i < Weapons.Count; i++)
+                {
+                    WeaponData candidate = Weapons[i];
+                    if (candidate != null && candidate.WeaponId == weaponId)
+                    {
+                        weaponData = candidate;
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            // Compatibility path for registry assets created before WeaponId existed.
+            if (weaponId < Weapons.Count)
+            {
+                weaponData = Weapons[(int)weaponId];
+            }
+
+            return weaponData != null;
+        }
+
+        public bool TryGetWeaponDataBySlot(int slot, out WeaponData weaponData)
+        {
+            weaponData = null;
+            if (Weapons == null)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < Weapons.Count; i++)
+            {
+                WeaponData candidate = Weapons[i];
+                if (candidate != null && candidate.Slot == slot)
+                {
+                    weaponData = candidate;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public bool TryValidateDefinitions(out string validationError)
+        {
+            if (Weapons == null || Weapons.Count == 0)
+            {
+                validationError = "The weapon registry is empty.";
+                return false;
+            }
+
+            var ids = new HashSet<uint>();
+            var slots = new HashSet<int>();
+            bool validateStableKeys = UsesStableIds;
+
+            for (int i = 0; i < Weapons.Count; i++)
+            {
+                WeaponData weapon = Weapons[i];
+                if (weapon == null)
+                {
+                    validationError = $"Registry entry {i} is null.";
+                    return false;
+                }
+
+                if (!weapon.TryValidateDefinition(out string weaponError))
+                {
+                    validationError = $"{weapon.name}: {weaponError}";
+                    return false;
+                }
+
+                if (validateStableKeys && !ids.Add(weapon.WeaponId))
+                {
+                    validationError = $"Duplicate WeaponId {weapon.WeaponId}.";
+                    return false;
+                }
+
+                if (validateStableKeys && !slots.Add(weapon.Slot))
+                {
+                    validationError = $"Duplicate weapon slot {weapon.Slot}.";
+                    return false;
+                }
+            }
+
+            validationError = string.Empty;
+            return true;
         }
     }
 }

@@ -48,6 +48,7 @@ namespace Unity.MP_FPS
         private CinemachineTargetGroup m_TargetGroup;
         private CinemachinePositionComposer m_PositionComposer;
         private CinemachineCamera m_CinemachineCamera;
+        private bool m_OwnedWeaponContractLogged;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Init()
@@ -82,6 +83,19 @@ namespace Unity.MP_FPS
             [GhostField] public FixedString128Bytes Name;
             public Entity ViewEntity;
             public Entity ControlledEntity;
+        }
+
+        [InternalBufferCapacity(8)]
+        public struct OwnedWeaponState : IBufferElementData
+        {
+            [GhostField] public uint WeaponId;
+            [GhostField] public int Slot;
+            [GhostField] public int Ammo;
+        }
+
+        public struct EquippedWeaponState : IComponentData
+        {
+            [GhostField] public uint EquippedWeaponId;
         }
 
         public void Awake()
@@ -215,6 +229,8 @@ namespace Unity.MP_FPS
 
         public void UpdateClient(float deltaTime)
         {
+            LogOwnedWeaponContractOnce();
+
             var predictedPlayerGhost = ReadGhostComponentData<PredictedPlayerGhost>();
             var controllerState = predictedPlayerGhost.ControllerState;
             if (Role == MultiplayerRole.ClientOwned)
@@ -230,6 +246,47 @@ namespace Unity.MP_FPS
             //TODO: The following is a temporary fix for animation root moves (Robot Jump for example)
             m_OtherPlayerVisuals.transform.localPosition = Vector3.zero;
             m_OtherPlayerVisuals.transform.localRotation = Quaternion.identity;
+        }
+
+        private void LogOwnedWeaponContractOnce()
+        {
+            if (m_OwnedWeaponContractLogged || Role != MultiplayerRole.ClientOwned)
+            {
+                return;
+            }
+
+            DynamicBuffer<OwnedWeaponState> ownedWeapons =
+                GetGhostDynamicBuffer<OwnedWeaponState>();
+            if (ownedWeapons.Length == 0 ||
+                !TryReadGhostComponentData(out EquippedWeaponState equippedWeapon))
+            {
+                return;
+            }
+
+            OwnedWeaponState equippedEntry = default;
+            bool foundEquippedEntry = false;
+            for (int i = 0; i < ownedWeapons.Length; i++)
+            {
+                if (ownedWeapons[i].WeaponId != equippedWeapon.EquippedWeaponId)
+                {
+                    continue;
+                }
+
+                equippedEntry = ownedWeapons[i];
+                foundEquippedEntry = true;
+                break;
+            }
+
+            if (!foundEquippedEntry)
+            {
+                return;
+            }
+
+            m_OwnedWeaponContractLogged = true;
+            Debug.Log(
+                $"[Client][OwnedWeapons] count={ownedWeapons.Length}, " +
+                $"equipped={equippedEntry.WeaponId}, slot={equippedEntry.Slot}, " +
+                $"ammo={equippedEntry.Ammo}.");
         }
 
         public bool SetPlayerPositionFromRPC(float3 rpcPosition, float positionErrorSq)

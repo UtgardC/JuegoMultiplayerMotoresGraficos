@@ -241,9 +241,26 @@ namespace Unity.MP_FPS
             var projectileSpawnList = new NativeList<ProjectileSpawnData>(Allocator.Temp);
             var vfxSpawnList = new NativeList<VfxSpawnData>(Allocator.Temp);
 
-            foreach (var predictedPlayer in SystemAPI.Query<RefRW<PredictedPlayerGhost>>()
+            foreach (var (predictedPlayer, equippedWeapon, entity) in
+                     SystemAPI.Query<
+                             RefRW<PredictedPlayerGhost>,
+                             RefRO<PlayerGhost.EquippedWeaponState>>()
+                         .WithEntityAccess()
                          .WithAll<Simulate>())
             {
+                DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons =
+                    SystemAPI.GetBuffer<PlayerGhost.OwnedWeaponState>(entity);
+                uint equippedWeaponId = equippedWeapon.ValueRO.EquippedWeaponId;
+
+                predictedPlayer.ValueRW.EquippedWeaponID = equippedWeaponId;
+                predictedPlayer.ValueRW.CurrentAmmo =
+                    OwnedWeaponStateUtility.TryGetAmmo(
+                        ownedWeapons,
+                        equippedWeaponId,
+                        out int equippedAmmo)
+                        ? equippedAmmo
+                        : 0;
+
                 if (predictedPlayer.ValueRO.WeaponCooldown < float.MaxValue)
                 {
                     predictedPlayer.ValueRW.WeaponCooldown += deltaTime;
@@ -257,8 +274,12 @@ namespace Unity.MP_FPS
                         predictedPlayer.ValueRW.ControllerState.IsReloadingState = false;
                         var weaponData =
                             WeaponManager.Instance.WeaponRegistry.GetWeaponData(
-                                predictedPlayer.ValueRO.EquippedWeaponID);
-                        if (weaponData != null)
+                                equippedWeaponId);
+                        if (weaponData != null &&
+                            OwnedWeaponStateUtility.TrySetAmmo(
+                                ownedWeapons,
+                                equippedWeaponId,
+                                weaponData.MagazineSize))
                         {
                             predictedPlayer.ValueRW.CurrentAmmo = weaponData.MagazineSize;
                         }
@@ -266,14 +287,30 @@ namespace Unity.MP_FPS
                 }
             }
 
-            foreach (var (predictedPlayer, inputLookup,
+            foreach (var (predictedPlayer, inputLookup, equippedWeapon,
                          entity)
-                     in SystemAPI.Query<RefRW<PredictedPlayerGhost>, RefRO<PlayerClientCommandInputLookup>>()
+                     in SystemAPI.Query<
+                             RefRW<PredictedPlayerGhost>,
+                             RefRO<PlayerClientCommandInputLookup>,
+                             RefRO<PlayerGhost.EquippedWeaponState>>()
                          .WithEntityAccess()
                          .WithAll<Simulate, GhostGameObjectLink>())
             {
                 var ghostLink = SystemAPI.ManagedAPI.GetComponent<GhostGameObjectLink>(entity);
                 var playerGhost = ghostLink.LinkedInstance.GetComponent<PlayerGhost>();
+                DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons =
+                    SystemAPI.GetBuffer<PlayerGhost.OwnedWeaponState>(entity);
+                uint equippedWeaponId = equippedWeapon.ValueRO.EquippedWeaponId;
+
+                predictedPlayer.ValueRW.EquippedWeaponID = equippedWeaponId;
+                predictedPlayer.ValueRW.CurrentAmmo =
+                    OwnedWeaponStateUtility.TryGetAmmo(
+                        ownedWeapons,
+                        equippedWeaponId,
+                        out int equippedAmmo)
+                        ? equippedAmmo
+                        : 0;
+
                 var predictedClient = predictedClientInputComponentLookup[inputLookup.ValueRO.ClientCommandInputEntity];
                 if (predictedClient.InputCount > 0)
                 {
@@ -287,16 +324,25 @@ namespace Unity.MP_FPS
                     predictedPlayer.ValueRW.ControllerState.Shoot = false;
 
                     var weaponData =
-                        WeaponManager.Instance.WeaponRegistry.GetWeaponData(predictedPlayer.ValueRO.EquippedWeaponID);
+                        WeaponManager.Instance.WeaponRegistry.GetWeaponData(equippedWeaponId);
                     if (weaponData != null)
                     {
+                        int currentAmmo =
+                            OwnedWeaponStateUtility.TryGetAmmo(
+                                ownedWeapons,
+                                equippedWeaponId,
+                                out int arsenalAmmo)
+                                ? arsenalAmmo
+                                : 0;
+                        predictedPlayer.ValueRW.CurrentAmmo = currentAmmo;
+
                         bool wantsToReload = commandInput.PlayerInput.Reload;
                         bool wantsToShoot = commandInput.PlayerInput.Shoot;
-                        bool mustReload = wantsToShoot && predictedPlayer.ValueRO.CurrentAmmo <= 0;
+                        bool mustReload = wantsToShoot && currentAmmo <= 0;
 
                         if ((wantsToReload || mustReload) &&
                             !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
-                            predictedPlayer.ValueRO.CurrentAmmo < weaponData.MagazineSize)
+                            currentAmmo < weaponData.MagazineSize)
                         {
                             predictedPlayer.ValueRW.ControllerState.IsReloadingState = true;
                             predictedPlayer.ValueRW.ReloadTimer = weaponData.ReloadTime;
@@ -305,11 +351,15 @@ namespace Unity.MP_FPS
 
                         if (wantsToShoot &&
                             !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
-                            predictedPlayer.ValueRO.CurrentAmmo > 0 &&
-                            predictedPlayer.ValueRO.WeaponCooldown >= weaponData.CooldownInMs)
+                            currentAmmo > 0 &&
+                            predictedPlayer.ValueRO.WeaponCooldown >= weaponData.CooldownInMs &&
+                            OwnedWeaponStateUtility.TryConsumeAmmo(
+                                ownedWeapons,
+                                equippedWeaponId,
+                                out int remainingAmmo))
                         {
                             predictedPlayer.ValueRW.WeaponCooldown = 0f;
-                            predictedPlayer.ValueRW.CurrentAmmo--;
+                            predictedPlayer.ValueRW.CurrentAmmo = remainingAmmo;
                             predictedPlayer.ValueRW.LastShotTick = serverTick;
 
                             var shooterNetworkId = ghostOwnerLookup[entity].NetworkId;
@@ -326,7 +376,7 @@ namespace Unity.MP_FPS
                             if (VisualEffectManager.ServerInstance != null)
                             {
                                 VisualEffectManager.ServerInstance.Server_RequestVfx(shooterNetworkId,
-                                    predictedPlayer.ValueRO.EquippedWeaponID);
+                                    equippedWeaponId);
                             }
 
                             switch (weaponData.Type)
@@ -427,7 +477,7 @@ namespace Unity.MP_FPS
                                             Rotation = spawnRotation,
                                             OwnerNetworkId = ghostOwnerLookup[entity].NetworkId,
                                             SpawnTick = commandInput.Tick.TickIndexForValidTick,
-                                            WeaponId = predictedPlayer.ValueRO.EquippedWeaponID
+                                            WeaponId = equippedWeaponId
                                         });
                                     }
 

@@ -12,14 +12,24 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 600e1b9bafb249d0907133f228c0a442, type: 3}
   m_Name: Shotgun
   m_EditorClassIdentifier: Assembly-CSharp::WeaponData
+  WeaponId: 3
+  Slot: 4
   WeaponName: Shotgun
   Type: 1
+  TriggerMode: 1
   ReticleType: 2
+  FireIntervalSeconds: 1
   CooldownInMs: 1
   Damage: 20
   HitscanRange: 0
+  InitialAmmo: 10
+  RepeatedPickupAmmo: 10
+  MaxAmmo: 10
   MagazineSize: 10
   ReloadTime: 3
+  FirstPersonVisualPrefab: {fileID: 0}
+  ThirdPersonVisualPrefab: {fileID: 0}
+  PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:
       m_AssetGUID: 83a79bf5320972c46ae675e08e77534b

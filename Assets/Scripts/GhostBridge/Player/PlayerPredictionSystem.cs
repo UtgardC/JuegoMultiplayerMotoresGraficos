@@ -92,8 +92,26 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
 
         s_PlayerMovementTick = tick;
 
-        foreach (var predictedPlayer in SystemAPI.Query<RefRW<PredictedPlayerGhost>>().WithAll<Simulate>()) 
+        foreach (var (predictedPlayer, equippedWeapon, entity) in
+                 SystemAPI.Query<
+                         RefRW<PredictedPlayerGhost>,
+                         RefRO<PlayerGhost.EquippedWeaponState>>()
+                     .WithEntityAccess()
+                     .WithAll<Simulate>())
         {
+            DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons =
+                SystemAPI.GetBuffer<PlayerGhost.OwnedWeaponState>(entity);
+            uint equippedWeaponId = equippedWeapon.ValueRO.EquippedWeaponId;
+
+            predictedPlayer.ValueRW.EquippedWeaponID = equippedWeaponId;
+            predictedPlayer.ValueRW.CurrentAmmo =
+                OwnedWeaponStateUtility.TryGetAmmo(
+                    ownedWeapons,
+                    equippedWeaponId,
+                    out int equippedAmmo)
+                    ? equippedAmmo
+                    : 0;
+
             if (predictedPlayer.ValueRO.WeaponCooldown < float.MaxValue)
             {
                 predictedPlayer.ValueRW.WeaponCooldown += dt;
@@ -105,8 +123,13 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                 if (predictedPlayer.ValueRO.ReloadTimer <= 0f)
                 {
                     predictedPlayer.ValueRW.ControllerState.IsReloadingState = false;
-                    var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(predictedPlayer.ValueRO.EquippedWeaponID);
-                    if (weaponData != null)
+                    var weaponData =
+                        WeaponManager.Instance.WeaponRegistry.GetWeaponData(equippedWeaponId);
+                    if (weaponData != null &&
+                        OwnedWeaponStateUtility.TrySetAmmo(
+                            ownedWeapons,
+                            equippedWeaponId,
+                            weaponData.MagazineSize))
                     {
                         predictedPlayer.ValueRW.CurrentAmmo = weaponData.MagazineSize;
                     }
@@ -185,14 +208,30 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
 
         var allowTickBatching = AllowPredictedTickBatching();
 
-        foreach(var (predictedPlayer, 
-                    controllerConsts, entity) 
+        foreach(var (predictedPlayer,
+                    controllerConsts,
+                    equippedWeapon,
+                    entity)
                 in SystemAPI.Query<RefRW<PredictedPlayerGhost>,
-                    RefRO<PredictedPlayerControllerConsts>>()
+                    RefRO<PredictedPlayerControllerConsts>,
+                    RefRO<PlayerGhost.EquippedWeaponState>>()
                     .WithEntityAccess()
                     .WithAll<Simulate, PlayerControllerLink>())
         {
             var controllerLink = SystemAPI.ManagedAPI.GetComponent<PlayerControllerLink>(entity);
+            DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons =
+                SystemAPI.GetBuffer<PlayerGhost.OwnedWeaponState>(entity);
+            uint equippedWeaponId = equippedWeapon.ValueRO.EquippedWeaponId;
+
+            predictedPlayer.ValueRW.EquippedWeaponID = equippedWeaponId;
+            predictedPlayer.ValueRW.CurrentAmmo =
+                OwnedWeaponStateUtility.TryGetAmmo(
+                    ownedWeapons,
+                    equippedWeaponId,
+                    out int equippedAmmo)
+                    ? equippedAmmo
+                    : 0;
+
             // GameDebug.BurstLog("[PlayerPredictionSystem] PredictedPlayerGhost is Simulate");
 
             predictedPlayer.ValueRW.RequestApplyMovement = false;
@@ -209,26 +248,43 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                     {
                         predictedPlayer.ValueRW.LocalLookYawPitchDegrees = input.LookYawPitchDegrees;
 
-                        var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(predictedPlayer.ValueRO.EquippedWeaponID);
+                        var weaponData =
+                            WeaponManager.Instance.WeaponRegistry.GetWeaponData(equippedWeaponId);
                         if (weaponData != null)
                         {
+                            int currentAmmo =
+                                OwnedWeaponStateUtility.TryGetAmmo(
+                                    ownedWeapons,
+                                    equippedWeaponId,
+                                    out int arsenalAmmo)
+                                    ? arsenalAmmo
+                                    : 0;
+                            predictedPlayer.ValueRW.CurrentAmmo = currentAmmo;
+
                             bool wantsToReload = input.Reload;
                             bool wantsToShoot = input.Shoot;
-                            bool mustReload = wantsToShoot && predictedPlayer.ValueRO.CurrentAmmo <= 0;
+                            bool mustReload = wantsToShoot && currentAmmo <= 0;
 
                             if ((wantsToReload || mustReload) &&
                                 !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
-                                predictedPlayer.ValueRO.CurrentAmmo < weaponData.MagazineSize)
+                                currentAmmo < weaponData.MagazineSize)
                             {
                                 predictedPlayer.ValueRW.ControllerState.IsReloadingState = true;
                                 predictedPlayer.ValueRW.ReloadTimer = weaponData.ReloadTime;
                                 predictedPlayer.ValueRW.LastReloadTick = commandInput.Tick.TickIndexForValidTick;
                             }
                             
-                            if (wantsToShoot && !predictedPlayer.ValueRO.ControllerState.IsReloadingState && predictedPlayer.ValueRO.CurrentAmmo > 0 && predictedPlayer.ValueRO.WeaponCooldown >= weaponData.CooldownInMs)
+                            if (wantsToShoot &&
+                                !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
+                                currentAmmo > 0 &&
+                                predictedPlayer.ValueRO.WeaponCooldown >= weaponData.CooldownInMs &&
+                                OwnedWeaponStateUtility.TryConsumeAmmo(
+                                    ownedWeapons,
+                                    equippedWeaponId,
+                                    out int remainingAmmo))
                             {
                                 predictedPlayer.ValueRW.WeaponCooldown = 0f;
-                                predictedPlayer.ValueRW.CurrentAmmo--;
+                                predictedPlayer.ValueRW.CurrentAmmo = remainingAmmo;
                                 predictedPlayer.ValueRW.LastShotTick = commandInput.Tick.TickIndexForValidTick;
 
                                 var playerGhost = controllerLink.Controller.GetComponent<PlayerGhost>();
@@ -244,7 +300,10 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                                     
                                 if (VisualEffectManager.ClientInstance != null)
                                 {
-                                    VisualEffectManager.ClientInstance.SpawnMuzzleFlash(playerGhost, predictedPlayer.ValueRO.EquippedWeaponID, true);
+                                    VisualEffectManager.ClientInstance.SpawnMuzzleFlash(
+                                        playerGhost,
+                                        equippedWeaponId,
+                                        true);
                                 }
 
                                 if (weaponData.Type == WeaponType.Hitscan)
@@ -277,7 +336,7 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
 
                                     controllerLink.Controller.SpawnPredictedProjectile(
                                         commandInput.Tick.TickIndexForValidTick,
-                                        predictedPlayer.ValueRO.EquippedWeaponID,
+                                        equippedWeaponId,
                                         shotOriginPosition,
                                         spawnRotation);
                                 }

@@ -15,3 +15,4 @@ MonoBehaviour:
   Weapons:
   - {fileID: 11400000, guid: 3d900ed0d95e6d744accfb7a0eaef21c, type: 2}
   - {fileID: 11400000, guid: 2627ff970f7557b4aab66af8c7ce0bb1, type: 2}
+  - {fileID: 11400000, guid: 9ea43ab4ce2145c5a11118f235be13f0, type: 2}

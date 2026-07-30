@@ -12,14 +12,24 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 600e1b9bafb249d0907133f228c0a442, type: 3}
   m_Name: AssaultRifle
   m_EditorClassIdentifier: Assembly-CSharp::WeaponData
+  WeaponId: 4
+  Slot: 5
   WeaponName: Assault Rifle
   Type: 0
+  TriggerMode: 1
   ReticleType: 0
+  FireIntervalSeconds: 0.1
   CooldownInMs: 0.1
   Damage: 10
   HitscanRange: 100
+  InitialAmmo: 30
+  RepeatedPickupAmmo: 30
+  MaxAmmo: 30
   MagazineSize: 30
-  ReloadTime: 2
+  ReloadTime: 0.7
+  FirstPersonVisualPrefab: {fileID: 0}
+  ThirdPersonVisualPrefab: {fileID: 0}
+  PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:
       m_AssetGUID: 

@@ -439,11 +439,105 @@ La validación Direct 2P confirmó que el rematch reemplaza correctamente a ambo
 
 **Bloque relacionado:** corrección de regresiones posterior a F6.6.
 
-**Estado:** implementado; pendiente de validación manual.
+**Estado:** validado manualmente el 29 de julio de 2026.
 
 Mientras la pausa está abierta, el lector de input continúa enviando comandos neutrales para mantener viva la conexión, pero conserva el último yaw/pitch acumulado. De esta forma se detienen movimiento, disparo y cámara sin hacer que la vista salte a una rotación cero.
 
 El menú de pausa rechaza `Esc` durante `Finished` y `Restarting`. Si el tiempo termina mientras ya estaba abierto, se cierra automáticamente y mantiene el cursor visible para los controles de resultado. Se eliminó `Quit` de esta pantalla; `Resume` y `Main Menu` permanecen disponibles durante una ronda, y el cierre completo de la aplicación continúa en el menú principal.
+
+La validación confirmó cámara e inputs locales inmóviles durante la pausa, recuperación normal al cerrarla, ausencia del botón `Quit` y bloqueo del menú de pausa detrás del resultado.
+
+#### ROUND-RESET-CONTRACT-001 — Secuencia autoritativa de ronda
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** F6.7.
+
+**Estado:** implementado; pendiente de validación de baking y replicación.
+
+`MatchState` incorpora `RoundSequence`, un identificador autoritativo persistente: vale `0` mientras se espera el inicio, pasa a `1` al comenzar la primera ronda y aumenta exactamente una vez al entrar en cada reinicio. El mismo valor se mantiene durante `Restarting`, `Running` y `Finished` de esa ronda.
+
+Los sistemas ECS futuros podrán consultar directamente `LeaderboardManager.MatchState`; los consumidores basados en GameObject disponen de `TryGetMatchState`. Un consumidor detectará un reset comparando la secuencia actual con la última procesada y utilizará `MatchPhase.Restarting` cuando necesite ejecutar su limpieza antes de `Running`. No deberá depender del botón, los votos ni `RematchPhase`.
+
+El valor persistente evita perder la señal por orden de actualización o por incorporarse después del frame exacto de transición. Los logs `[Server][RoundContract]` y `[Client][RoundContract]` permiten comprobar el contrato sin crear pickups, drops o proyectiles ficticios. Cada sistema futuro tendrá una tarea separada para integrar su limpieza real.
+
+#### WEAPON-DEFINITION-001 — Contrato estable de arma
+
+**Fecha:** 29 de julio de 2026.
+
+**Bloque relacionado:** F7.1.
+
+**Estado:** carga del registry validada manualmente el 30 de julio de 2026; regresión `V1` completa pendiente.
+
+`WeaponData` incorpora `WeaponId` independiente del orden del registry, slot 1–8, modo de gatillo, intervalo de disparo expresado inequívocamente en segundos, munición inicial, munición por recogida repetida, máximo total y referencias opcionales para visuales de primera persona, tercera persona y pickup. `WeaponType` reserva `HitscanSpread` sin implementar todavía su simulación; pellets y patrón pertenecen a F10.4.
+
+Los campos `CooldownInMs`, `MagazineSize` y `ReloadTime` permanecen mientras el gameplay actual todavía los consume. Propiedades `Resolved...` ofrecen fallback desde el contrato nuevo hacia esos valores antiguos, de modo que assets previos continúan siendo legibles.
+
+`WeaponRegistry` busca por ID estable cuando detecta el esquema nuevo y conserva lookup por índice exclusivamente para registries antiguos cuyos IDs aún estén sin configurar. También expone búsqueda por slot y validación de nombres, rangos, munición, IDs y slots duplicados. `WeaponManager` registra una única línea al cargar un catálogo válido o un error concreto si el contrato está roto.
+
+Los assets heredados se migraron sin cambiar sus valores efectivos. La numeración canónica posterior reserva `AssaultRifle` como `WeaponId 4`/slot 5 y `Shotgun` como `WeaponId 3`/slot 4. Este último es una definición de arma, no la clase/prefab de jugador Shotgun ya eliminada. Su simulación definitiva se abordará en F10.4.
+
+La ejecución en Unity confirmó el mensaje `[WeaponRegistry] Loaded 2 weapon definitions using stable IDs.`. Esto valida la importación de los campos nuevos y la selección del modo de lookup estable. La comprobación jugable completa del rifle bajo `V1` continúa como regresión heredada.
+
+#### PISTOL-DEFINITION-001 — Pistola registrada en slot 1
+
+**Fecha:** 30 de julio de 2026.
+
+**Bloque relacionado:** F7.2.
+
+**Estado:** carga del registry validada manualmente el 30 de julio de 2026.
+
+Se creó `Pistol.asset` con `WeaponId 0`, slot 1, tipo hitscan y gatillo semiautomático. Sus valores iniciales de tuning son intervalo de 0,3 s, daño 25, alcance 100, munición inicial 40, recarga por pickup repetido 20 y máximo 100. Son valores provisionales y podrán ajustarse cuando F10.1 permita probar la pistola de extremo a extremo.
+
+La definición reutiliza el VFX de impacto y fogonazo compatibles del rifle y los `SoundDef` de disparo/recarga de pistola ya presentes. Las tres referencias de modelo permanecen vacías porque el proyecto no contiene un prefab visual específico identificado como pistola; F7.7 resolverá la presentación equipada sin duplicar el prefab de jugador. El campo de sonido de recarga es compatibilidad temporal y dejará de tener consumidor en F7.9.
+
+La ejecución en Unity confirmó `[WeaponRegistry] Loaded 3 weapon definitions using stable IDs.`. Todavía no existe input para equipar slot 1 y el spawn solicita explícitamente `WeaponIds.AssaultRifle`, por lo que esta tarea no convierte aún la pistola en el arma inicial.
+
+#### WEAPON-ID-MAP-001 — IDs alineados con slots fijos
+
+**Fecha:** 30 de julio de 2026.
+
+**Bloque relacionado:** ajuste preparatorio entre F7.2 y F7.3.
+
+**Estado:** implementado; pendiente de regresión `V1`.
+
+Mientras el catálogo conserve una sola arma fija por slot, se adopta `WeaponId = Slot - 1`: pistola `0/slot 1`, escopeta `3/slot 4` y rifle `4/slot 5`. `WeaponIds` centraliza estos valores para que gameplay y datos no repitan números mágicos.
+
+El spawn se movió temporalmente de ID 0 a `WeaponIds.AssaultRifle` para conservar el rifle como arma inicial durante F7.3–F7.7. F7.8 cambiará esa única referencia a `WeaponIds.Pistol`.
+
+#### OWNED-WEAPONS-001 — Arsenal mínimo replicado por jugador
+
+**Fecha:** 30 de julio de 2026.
+
+**Bloque relacionado:** F7.3.
+
+**Estado:** validado manualmente en Direct host/cliente el 30 de julio de 2026.
+
+El ghost de jugador incorpora el buffer replicado `OwnedWeaponState`, cuyas entradas contienen `WeaponId`, `Slot` y `Ammo`, junto al componente replicado `EquippedWeaponState`. El baker genérico de `PlayerGhost` agrega ambos contratos al prefab sin requerir un segundo prefab de jugador.
+
+Cada spawn, respawn y reaparición por rematch inicializa una única entrada correspondiente al rifle temporal (`WeaponId 4`, slot 5, 30 balas) y lo marca como equipado. Al cerrar F7.3, el disparo y HUD todavía leían los campos heredados de `PredictedPlayerGhost`, por lo que ese bloque no cambió la conducta jugable.
+
+`ServerOwnedWeaponCompatibilitySystem` nació como un puente de migración explícitamente temporal: después del sistema de movimiento copiaba al buffer la munición y el ID equipado heredados. F7.4 invirtió posteriormente este puente al trasladar el consumo autoritativo al arsenal.
+
+La primera compilación dentro de Unity detectó `CS1654` al intentar modificar el `DynamicBuffer` desestructurado directamente por el `foreach`. Se corrigió consultando las entidades y obteniendo dentro del bucle su buffer mutable mediante `SystemAPI.GetBuffer`; no cambia el contrato ni el comportamiento previsto de F7.3.
+
+Los logs `[Server][OwnedWeapons]` y `[Client][OwnedWeapons]` permiten verificar una entrada, rifle equipado, slot y munición tanto al aparecer como después de un respawn, sin agregar armas ficticias ni controles de selección anticipados.
+
+#### OWNED-AMMO-001 — Consumo autoritativo desde el arsenal
+
+**Fecha:** 30 de julio de 2026.
+
+**Bloque relacionado:** F7.4.
+
+**Estado:** implementado; pendiente de validación Direct host/cliente.
+
+El buffer `OwnedWeaponState` pasa a ser la fuente de verdad para la munición. Tanto el servidor autoritativo como la predicción del cliente local buscan la entrada indicada por `EquippedWeaponState`, comprueban que tenga al menos una unidad y descuentan directamente allí. La operación común normaliza cualquier valor no positivo a cero, nunca crea armas ausentes y no permite munición negativa.
+
+Los campos heredados `PredictedPlayerGhost.EquippedWeaponID` y `CurrentAmmo` permanecen solamente como espejo temporal para HUD, animaciones y otros consumidores todavía no migrados. `ServerOwnedWeaponCompatibilitySystem` invirtió su dirección: ahora copia arsenal→campos heredados y ya no puede crear ni sobrescribir entradas del arsenal desde el estado viejo.
+
+La recarga heredada se conserva durante este bloque para evitar mezclar F7.4 con la limpieza funcional F7.9. Mientras exista, su finalización también escribe en la entrada del arsenal; F7.9 retirará `R`, la autorrecarga y sus temporizadores.
+
+La compilación externa de `Assembly-CSharp` finalizó con cero errores. La prueba manual debe confirmar consumo equivalente en host y cliente, HUD coherente, bloqueo del disparo al llegar a cero y reinicialización correcta tras respawn.
 
 ## 2. Reglas de ejecución
 
@@ -1088,6 +1182,8 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F6.6.
 
+**Estado:** implementado; pendiente de validación de baking y replicación.
+
 **Alcance:** evento/fase autoritativa que pickups, drops y proyectiles puedan consumir más adelante sin acoplarse a la UI de rematch.
 
 **Cierre:** contrato documentado y sin consumidores ficticios. Cada sistema futuro tendrá su propia tarea de integración.
@@ -1102,6 +1198,8 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F2.5.
 
+**Estado:** carga del registry validada manualmente el 30 de julio de 2026; regresión `V1` completa pendiente.
+
 **Alcance:** ID estable, slot, nombre, tipo de disparo, modo de gatillo, cadencia en segundos, daño, alcance, munición inicial/repetida/máxima y referencias de presentación. Mantener temporalmente campos viejos que aún tengan consumidores.
 
 **Cierre:** registry carga datos viejos y nuevos sin romper `V1`.
@@ -1114,6 +1212,8 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.1.
 
+**Estado:** carga del registry validada manualmente el 30 de julio de 2026.
+
 **Alcance:** slot 1, hitscan semiautomático y valores provisionales. Puede reutilizar temporalmente un visual compatible; audio de pistola ya existe como candidato.
 
 **Cierre:** asset válido y registrado, todavía sin cambiar spawn.
@@ -1124,6 +1224,8 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.1.
 
+**Estado:** validado manualmente en Direct host/cliente el 30 de julio de 2026.
+
 **Alcance:** buffer por jugador con `WeaponId`, `Slot` y `Ammo`, más `EquippedWeaponId`. Inicialmente reflejar el arma actual para no alterar comportamiento.
 
 **Cierre:** buffer coherente en host/cliente durante spawn y respawn; el arma vieja todavía dispara.
@@ -1133,6 +1235,8 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 **Tipo:** corte vertical.
 
 **Dependencia:** F7.3.
+
+**Estado:** implementado; pendiente de validación Direct host/cliente.
 
 **Alcance:** disparo autoritativo lee y descuenta la entrada equipada; bloquear a cero.
 
