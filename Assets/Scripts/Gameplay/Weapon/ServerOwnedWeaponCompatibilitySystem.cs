@@ -5,6 +5,26 @@ namespace Unity.MP_FPS
 {
     internal static class OwnedWeaponStateUtility
     {
+        public static bool TryGetOwnedWeaponBySlot(
+            DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons,
+            int slot,
+            out PlayerGhost.OwnedWeaponState ownedWeapon)
+        {
+            for (int i = 0; i < ownedWeapons.Length; i++)
+            {
+                if (ownedWeapons[i].Slot != slot)
+                {
+                    continue;
+                }
+
+                ownedWeapon = ownedWeapons[i];
+                return true;
+            }
+
+            ownedWeapon = default;
+            return false;
+        }
+
         public static bool TryGetAmmo(
             DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons,
             uint weaponId,

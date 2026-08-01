@@ -17,6 +17,8 @@ public struct PlayerInput
     public float2 DashDirection;
 
     public uint InputFlags; // 4 (16)
+    // Zero means no request. Slots 1-10 are transported as a discrete edge.
+    public byte RequestedWeaponSlot;
 
     public bool Jump => (InputFlags & (uint)InputFlag.Jump) != 0;
     public bool Shoot => (InputFlags & (uint)InputFlag.Shoot) != 0;
@@ -42,6 +44,11 @@ public struct PlayerInput
         if (input.Dash)
         {
             DashDirection = input.DashDirection;
+        }
+
+        if (input.RequestedWeaponSlot != 0)
+        {
+            RequestedWeaponSlot = input.RequestedWeaponSlot;
         }
 
         InputFlags |= input.InputFlags;

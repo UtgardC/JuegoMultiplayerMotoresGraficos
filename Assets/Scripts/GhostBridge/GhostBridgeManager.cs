@@ -7,9 +7,15 @@ using UnityEngine;
 namespace Unity.GhostBridge
 {
 
+    [ResetOnPlayMode(resetMethod: "ResetStaticState")]
     public class GhostBridgeManager : MonoBehaviour
     {
         public static GhostBridgeManager Instance { get; private set; } = null;
+
+        private static void ResetStaticState()
+        {
+            Instance = null;
+        }
 
         private void Awake()
         {

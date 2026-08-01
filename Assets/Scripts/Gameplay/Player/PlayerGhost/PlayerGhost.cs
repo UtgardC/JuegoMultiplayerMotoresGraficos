@@ -49,6 +49,8 @@ namespace Unity.MP_FPS
         private CinemachinePositionComposer m_PositionComposer;
         private CinemachineCamera m_CinemachineCamera;
         private bool m_OwnedWeaponContractLogged;
+        private bool m_HasLoggedEquippedWeapon;
+        private uint m_LastLoggedEquippedWeaponId;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Init()
@@ -230,6 +232,7 @@ namespace Unity.MP_FPS
         public void UpdateClient(float deltaTime)
         {
             LogOwnedWeaponContractOnce();
+            LogEquippedWeaponChange();
 
             var predictedPlayerGhost = ReadGhostComponentData<PredictedPlayerGhost>();
             var controllerState = predictedPlayerGhost.ControllerState;
@@ -283,10 +286,50 @@ namespace Unity.MP_FPS
             }
 
             m_OwnedWeaponContractLogged = true;
+            m_HasLoggedEquippedWeapon = true;
+            m_LastLoggedEquippedWeaponId = equippedEntry.WeaponId;
             Debug.Log(
                 $"[Client][OwnedWeapons] count={ownedWeapons.Length}, " +
                 $"equipped={equippedEntry.WeaponId}, slot={equippedEntry.Slot}, " +
                 $"ammo={equippedEntry.Ammo}.");
+        }
+
+        private void LogEquippedWeaponChange()
+        {
+            if (Role != MultiplayerRole.ClientOwned ||
+                !TryReadGhostComponentData(out EquippedWeaponState equippedWeapon))
+            {
+                return;
+            }
+
+            if (!m_HasLoggedEquippedWeapon)
+            {
+                m_HasLoggedEquippedWeapon = true;
+                m_LastLoggedEquippedWeaponId = equippedWeapon.EquippedWeaponId;
+                return;
+            }
+
+            if (m_LastLoggedEquippedWeaponId == equippedWeapon.EquippedWeaponId)
+            {
+                return;
+            }
+
+            DynamicBuffer<OwnedWeaponState> ownedWeapons =
+                GetGhostDynamicBuffer<OwnedWeaponState>();
+            for (int i = 0; i < ownedWeapons.Length; i++)
+            {
+                OwnedWeaponState entry = ownedWeapons[i];
+                if (entry.WeaponId != equippedWeapon.EquippedWeaponId)
+                {
+                    continue;
+                }
+
+                m_LastLoggedEquippedWeaponId = entry.WeaponId;
+                Debug.Log(
+                    $"[Client][WeaponSlotEquip] equipped={entry.WeaponId}, " +
+                    $"slot={entry.Slot}, ammo={entry.Ammo}.");
+                return;
+            }
         }
 
         public bool SetPlayerPositionFromRPC(float3 rpcPosition, float positionErrorSq)

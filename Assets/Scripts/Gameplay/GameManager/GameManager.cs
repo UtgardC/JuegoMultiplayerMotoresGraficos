@@ -12,6 +12,7 @@ using UnityEngine.SceneManagement;
 
 namespace Unity.MP_FPS
 {
+    [ResetOnPlayMode(resetMethod: "ResetStaticState")]
     public partial class GameManager : MonoBehaviour
     {
         public static GameManager Instance { get; private set; }
@@ -38,6 +39,12 @@ namespace Unity.MP_FPS
         public bool IsHeadless => m_IsHeadless;
 
         public static bool CanUseMainMenu => SceneManager.GetActiveScene().name == MainMenuSceneName;
+
+        private static void ResetStaticState()
+        {
+            Instance = null;
+            GameConnection = null;
+        }
 
         private void Awake()
         {

@@ -2,11 +2,25 @@
 
 namespace Unity.MP_FPS
 {
+    [ResetOnPlayMode(resetMethod: "ResetStaticState")]
     public class WeaponManager : MonoBehaviour
     {
         public static WeaponManager Instance { get; private set; }
 
         public WeaponRegistry WeaponRegistry;
+
+        public static int ActiveWeaponSlotCount =>
+            Instance != null && Instance.WeaponRegistry != null
+                ? Instance.WeaponRegistry.ResolvedActiveWeaponSlotCount
+                : Unity.MP_FPS.WeaponRegistry.MaxSupportedSlots;
+
+        public static bool IsWeaponSlotActive(int slot) =>
+            slot >= 1 && slot <= ActiveWeaponSlotCount;
+
+        private static void ResetStaticState()
+        {
+            Instance = null;
+        }
 
         private void Awake()
         {
@@ -33,7 +47,8 @@ namespace Unity.MP_FPS
             string lookupMode = WeaponRegistry.UsesStableIds ? "stable IDs" : "legacy list indexes";
             Debug.Log(
                 $"[WeaponRegistry] Loaded {WeaponRegistry.Weapons.Count} weapon definitions " +
-                $"using {lookupMode}.");
+                $"using {lookupMode}. Active slots=1-{WeaponRegistry.ResolvedActiveWeaponSlotCount} " +
+                "(keyboard 0 selects slot 10).");
         }
     }
 }

@@ -5,6 +5,7 @@ using Unity.Mathematics;
 using Unity.NetCode;
 using Unity.Transforms;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 [UpdateInGroup(typeof(GhostInputSystemGroup))]
 public partial class ClientInputReaderSystem : SystemBase
@@ -149,6 +150,48 @@ public partial class ClientInputReaderSystem : SystemBase
         playerInput.SetFlag(PlayerInput.InputFlag.Jump, controls.Player.Jump.triggered);
         playerInput.SetFlag(PlayerInput.InputFlag.Shoot, controls.FPS.ShootSingle.IsPressed());
         playerInput.SetFlag(PlayerInput.InputFlag.Reload, controls.FPS.Reload.triggered);
+
+        int requestedWeaponSlot = ReadRequestedWeaponSlot();
+        if (requestedWeaponSlot <= 0)
+        {
+            return;
+        }
+
+        int activeSlotCount = WeaponManager.ActiveWeaponSlotCount;
+        if (requestedWeaponSlot > activeSlotCount)
+        {
+            Debug.Log(
+                $"[Client][WeaponSlotInput] Ignored slot={requestedWeaponSlot}; " +
+                $"active range is 1-{activeSlotCount}.");
+            return;
+        }
+
+        playerInput.RequestedWeaponSlot = (byte)requestedWeaponSlot;
+        Debug.Log(
+            $"[Client][WeaponSlotInput] Requested slot={requestedWeaponSlot}; " +
+            "equip is deferred to server validation.");
+    }
+
+    private static int ReadRequestedWeaponSlot()
+    {
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard == null)
+        {
+            return 0;
+        }
+
+        if (keyboard.digit1Key.wasPressedThisFrame || keyboard.numpad1Key.wasPressedThisFrame) return 1;
+        if (keyboard.digit2Key.wasPressedThisFrame || keyboard.numpad2Key.wasPressedThisFrame) return 2;
+        if (keyboard.digit3Key.wasPressedThisFrame || keyboard.numpad3Key.wasPressedThisFrame) return 3;
+        if (keyboard.digit4Key.wasPressedThisFrame || keyboard.numpad4Key.wasPressedThisFrame) return 4;
+        if (keyboard.digit5Key.wasPressedThisFrame || keyboard.numpad5Key.wasPressedThisFrame) return 5;
+        if (keyboard.digit6Key.wasPressedThisFrame || keyboard.numpad6Key.wasPressedThisFrame) return 6;
+        if (keyboard.digit7Key.wasPressedThisFrame || keyboard.numpad7Key.wasPressedThisFrame) return 7;
+        if (keyboard.digit8Key.wasPressedThisFrame || keyboard.numpad8Key.wasPressedThisFrame) return 8;
+        if (keyboard.digit9Key.wasPressedThisFrame || keyboard.numpad9Key.wasPressedThisFrame) return 9;
+        if (keyboard.digit0Key.wasPressedThisFrame || keyboard.numpad0Key.wasPressedThisFrame) return 10;
+
+        return 0;
     }
 
     private bool TryReadDashDirection(in InputSystem_Actions controls, in float2 moveInput,

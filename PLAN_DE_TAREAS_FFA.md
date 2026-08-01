@@ -469,7 +469,7 @@ El valor persistente evita perder la señal por orden de actualización o por in
 
 **Estado:** carga del registry validada manualmente el 30 de julio de 2026; regresión `V1` completa pendiente.
 
-`WeaponData` incorpora `WeaponId` independiente del orden del registry, slot 1–8, modo de gatillo, intervalo de disparo expresado inequívocamente en segundos, munición inicial, munición por recogida repetida, máximo total y referencias opcionales para visuales de primera persona, tercera persona y pickup. `WeaponType` reserva `HitscanSpread` sin implementar todavía su simulación; pellets y patrón pertenecen a F10.4.
+`WeaponData` incorpora `WeaponId` independiente del orden del registry, slot 1–10, modo de gatillo, intervalo de disparo expresado inequívocamente en segundos, munición inicial, munición por recogida repetida, máximo total y referencias opcionales para visuales de primera persona, tercera persona y pickup. `WeaponType` reserva `HitscanSpread` sin implementar todavía su simulación; pellets y patrón pertenecen a F10.4.
 
 Los campos `CooldownInMs`, `MagazineSize` y `ReloadTime` permanecen mientras el gameplay actual todavía los consume. Propiedades `Resolved...` ofrecen fallback desde el contrato nuevo hacia esos valores antiguos, de modo que assets previos continúan siendo legibles.
 
@@ -529,7 +529,7 @@ Los logs `[Server][OwnedWeapons]` y `[Client][OwnedWeapons]` permiten verificar 
 
 **Bloque relacionado:** F7.4.
 
-**Estado:** implementado; pendiente de validación Direct host/cliente.
+**Estado:** validación funcional Direct host/cliente aprobada el 31 de julio de 2026; prueba de latencia `V4` diferida.
 
 El buffer `OwnedWeaponState` pasa a ser la fuente de verdad para la munición. Tanto el servidor autoritativo como la predicción del cliente local buscan la entrada indicada por `EquippedWeaponState`, comprueban que tenga al menos una unidad y descuentan directamente allí. La operación común normaliza cualquier valor no positivo a cero, nunca crea armas ausentes y no permite munición negativa.
 
@@ -538,6 +538,68 @@ Los campos heredados `PredictedPlayerGhost.EquippedWeaponID` y `CurrentAmmo` per
 La recarga heredada se conserva durante este bloque para evitar mezclar F7.4 con la limpieza funcional F7.9. Mientras exista, su finalización también escribe en la entrada del arsenal; F7.9 retirará `R`, la autorrecarga y sus temporizadores.
 
 La compilación externa de `Assembly-CSharp` finalizó con cero errores. La prueba manual debe confirmar consumo equivalente en host y cliente, HUD coherente, bloqueo del disparo al llegar a cero y reinicialización correcta tras respawn.
+
+La validación manual Direct confirmó el funcionamiento esperado en host y cliente sin regresiones observadas. La prueba específica con latencia y pérdida simuladas permanece agrupada con la matriz `V4`.
+
+#### WEAPON-SLOT-INPUT-001 — Solicitud numérica configurable
+
+**Fecha:** 31 de julio de 2026.
+
+**Bloque relacionado:** F7.5.
+
+**Estado:** validado manualmente en Direct host/cliente el 31 de julio de 2026.
+
+El contrato admite diez slots máximos. Las teclas principales y de teclado numérico `1`–`9` solicitan los slots equivalentes; `0` solicita el slot 10. `PlayerInput.RequestedWeaponSlot` usa cero como ausencia de solicitud y conserva un valor no nulo cuando varias actualizaciones renderizadas se acumulan dentro de un mismo tick.
+
+`WeaponRegistry.ActiveWeaponSlotCount` permite habilitar entre 1 y 10 slots sin cambiar código, comandos de red ni definiciones de armas. Un slot activo puede no tener todavía un arma registrada: F7.5 transporta y registra la solicitud, mientras F7.6 será responsable de comprobar que el jugador haya desbloqueado ese slot antes de equiparlo.
+
+El lector de input emite una línea `[Client][WeaponSlotInput]` únicamente en el flanco de pulsación. El servidor registra la recepción con `[Server][WeaponSlotInput]`, pero no modifica `EquippedWeaponState`. Las teclas por encima del límite activo se ignoran explícitamente.
+
+La validación manual confirmó las teclas principal y numérica, un único evento por pulsación, ausencia de repetición al mantener, recepción del servidor, slots activos sin arma y filtrado al reducir `ActiveWeaponSlotCount`.
+
+#### WEAPON-SLOT-EQUIP-001 — Equipamiento autoritativo de slots poseídos
+
+**Fecha:** 31 de julio de 2026.
+
+**Bloque relacionado:** F7.6.
+
+**Estado:** validado manualmente en host local el 31 de julio de 2026; comprobación del cliente remoto pendiente para el próximo control multijugador agrupado.
+
+Cuando llega una solicitud activa, el servidor busca el número de slot exclusivamente dentro del buffer `OwnedWeaponState` del jugador. Una definición presente en `WeaponRegistry` no basta para equipar: si el buffer no contiene el slot, se registra `[Server][WeaponSlotEquip] Ignored` y el estado no cambia.
+
+Si la entrada existe, el servidor actualiza `EquippedWeaponState`, sus espejos heredados de ID/munición y cancela una recarga heredada que estuviera en curso solo cuando cambia realmente de arma. La munición vive en cada entrada y no se reinicia al alternar. El cliente propietario registra la confirmación replicada con `[Client][WeaponSlotEquip]`.
+
+Para validar un cambio real antes de que existan pickups, `WeaponRegistry` incorpora una semilla explícita de desarrollo configurada en el slot 1. En Editor o Development Build, cada vida recibe temporalmente la pistola además del rifle inicial del slot 5; en builds de producción la rama no se compila. Esta semilla no es una regla de loadout y F7.8 deberá desactivarla o retirarla al convertir la pistola en el único arma inicial.
+
+#### EDITOR-ITERATION-001 — Play Mode rápido conservando recarga de escena
+
+**Fecha:** 31 de julio de 2026.
+
+**Bloque relacionado:** optimización de flujo antes de F7.7.
+
+**Estado:** implementado; pendiente de validación manual en entradas consecutivas a Play Mode.
+
+La medición del último arranque mostró que el Editor principal empleó aproximadamente 57 segundos en recargar el dominio y 62 segundos en el refresco forzado asociado. La instancia adicional Player 2 empleó aproximadamente 97 segundos en recargar el dominio y 148 segundos en completar su refresco. Los assets bajo `Assets` ocupan aproximadamente 285 MB, por lo que la recarga de código y paquetes es el cuello de botella inmediato.
+
+`EditorSettings` queda configurado como **Reload Scene Only**: Unity continúa destruyendo y reconstruyendo escenas, GameObjects, UI y componentes al entrar a Play, pero evita recargar todas las DLL cuando no hubo cambios de scripts. No se desactivó la recarga de escenas.
+
+Antes de activar la opción se completó la limpieza de estado estático compatible con la infraestructura `ResetOnPlayMode` del template:
+
+- `GameManager` descarta su instancia y cualquier `GameConnection` anterior.
+- `GhostBridgeManager`, `WeaponManager` y `ActionFeed` descartan sus referencias singleton.
+- `GameInput` deshabilita y destruye el `InputSystem_Actions` anterior antes de crear el de la sesión nueva.
+- Los mundos NetCode, singletons GhostBridge, leaderboard, zonas de muerte y contadores que ya tenían reinicio explícito conservan su ruta existente.
+
+La primera entrada después de modificar o recompilar scripts todavía puede realizar una recarga de dominio obligatoria. La medición válida debe hacerse en la segunda y tercera entrada consecutivas sin editar código entre ellas.
+
+Prueba manual mínima:
+
+1. Entrar a Play, llegar al menú, iniciar host Direct y salir de Play.
+2. Repetir sin modificar scripts; confirmar el log `No Domain Reload: ... class(es) reset`, ausencia de errores de singleton o mundos eliminados y una reducción clara del tiempo.
+3. Iniciar otra vez y comprobar input, cámara, disparo, cambio de arma, munición, reloj y estadísticas desde cero.
+4. En el siguiente control de dos jugadores, repetir una entrada adicional con Player 2 y comprobar conexión, un único mensaje de join y ausencia de estado heredado.
+
+Si aparece estado persistente entre ejecuciones, el cambio es reversible restaurando **Reload Domain and Scene** mientras se identifica el campo estático que falte reiniciar.
 
 ## 2. Reglas de ejecución
 
@@ -1236,7 +1298,7 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.3.
 
-**Estado:** implementado; pendiente de validación Direct host/cliente.
+**Estado:** validación funcional Direct host/cliente aprobada el 31 de julio de 2026; prueba de latencia `V4` diferida.
 
 **Alcance:** disparo autoritativo lee y descuenta la entrada equipada; bloquear a cero.
 
@@ -1248,7 +1310,9 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.3.
 
-**Alcance:** números 1–8 producen una solicitud discreta. No envían GameObjects ni equipan localmente por autoridad propia.
+**Estado:** validado manualmente en Direct host/cliente el 31 de julio de 2026.
+
+**Alcance:** números `1`–`9` producen la solicitud de su slot y `0` representa el slot 10. El límite activo es configurable entre 1 y 10. No envían GameObjects ni equipan localmente por autoridad propia.
 
 **Cierre:** logs de desarrollo muestran un flanco por pulsación; slots no asignados no producen excepciones.
 
@@ -1257,6 +1321,8 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 **Tipo:** corte vertical.
 
 **Dependencias:** F7.4 y F7.5.
+
+**Estado:** implementado; pendiente de validación Direct host/cliente.
 
 **Alcance:** servidor busca el slot en el buffer; cambia `EquippedWeaponId` si existe; ignora si no existe.
 

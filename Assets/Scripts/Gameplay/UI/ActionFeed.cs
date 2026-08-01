@@ -4,6 +4,7 @@ using UnityEngine.UIElements;
 namespace Unity.MP_FPS.UI
 {
     [RequireComponent(typeof(UIDocument))]
+    [ResetOnPlayMode(resetMethod: "ResetStaticState")]
     public class ActionFeed : MonoBehaviour
     {
         public static ActionFeed Instance { get; private set; }
@@ -19,6 +20,11 @@ namespace Unity.MP_FPS.UI
 
         private VisualElement _rootElement;
         private VisualElement _actionFeedContainer;
+
+        private static void ResetStaticState()
+        {
+            Instance = null;
+        }
 
         private void Awake()
         {

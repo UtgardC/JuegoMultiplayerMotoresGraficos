@@ -6,7 +6,27 @@ namespace Unity.MP_FPS
     [CreateAssetMenu(fileName = "WeaponRegistry", menuName = "FPS Sample/Weapon Registry")]
     public class WeaponRegistry : ScriptableObject
     {
+        public const int MaxSupportedSlots = 10;
+
+        [Header("Slot Configuration")]
+        [Range(1, MaxSupportedSlots)]
+        [Tooltip("Numeric slots enabled for this game build. Keyboard 0 selects slot 10.")]
+        public int ActiveWeaponSlotCount = MaxSupportedSlots;
+
+        [Header("Development Validation")]
+        [Tooltip("Editor/Development Build only: grants one extra owned weapon at spawn to validate slot switching. Remove from the production loadout in F7.8.")]
+        public bool EnableDevelopmentOwnedWeaponSeed;
+
+        [Range(1, MaxSupportedSlots)]
+        public int DevelopmentOwnedWeaponSeedSlot = 1;
+
         public List<WeaponData> Weapons = new();
+
+        public int ResolvedActiveWeaponSlotCount =>
+            Mathf.Clamp(ActiveWeaponSlotCount, 1, MaxSupportedSlots);
+
+        public bool IsWeaponSlotActive(int slot) =>
+            slot >= 1 && slot <= ResolvedActiveWeaponSlotCount;
 
         public bool UsesStableIds
         {
@@ -92,6 +112,14 @@ namespace Unity.MP_FPS
 
         public bool TryValidateDefinitions(out string validationError)
         {
+            if (ActiveWeaponSlotCount is < 1 or > MaxSupportedSlots)
+            {
+                validationError =
+                    $"Active weapon slot count {ActiveWeaponSlotCount} is outside the supported " +
+                    $"1-{MaxSupportedSlots} range.";
+                return false;
+            }
+
             if (Weapons == null || Weapons.Count == 0)
             {
                 validationError = "The weapon registry is empty.";
@@ -126,6 +154,26 @@ namespace Unity.MP_FPS
                 if (validateStableKeys && !slots.Add(weapon.Slot))
                 {
                     validationError = $"Duplicate weapon slot {weapon.Slot}.";
+                    return false;
+                }
+            }
+
+            if (EnableDevelopmentOwnedWeaponSeed)
+            {
+                if (!IsWeaponSlotActive(DevelopmentOwnedWeaponSeedSlot))
+                {
+                    validationError =
+                        $"Development seed slot {DevelopmentOwnedWeaponSeedSlot} is outside the " +
+                        $"active 1-{ResolvedActiveWeaponSlotCount} range.";
+                    return false;
+                }
+
+                if (!TryGetWeaponDataBySlot(
+                        DevelopmentOwnedWeaponSeedSlot,
+                        out WeaponData developmentWeapon))
+                {
+                    validationError =
+                        $"Development seed slot {DevelopmentOwnedWeaponSeedSlot} has no registered weapon.";
                     return false;
                 }
             }

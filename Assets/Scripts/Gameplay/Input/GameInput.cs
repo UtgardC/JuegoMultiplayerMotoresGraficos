@@ -12,6 +12,12 @@ public static class GameInput
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void RuntimeInitializeOnLoad()
     {
+        if (Actions?.asset != null)
+        {
+            Actions.Disable();
+            Actions.Dispose();
+        }
+
         Actions = new InputSystem_Actions();
         Actions.Enable();
     }

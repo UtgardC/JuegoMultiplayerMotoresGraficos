@@ -339,6 +339,8 @@ Aunque desde la perspectiva del jugador no sea un inventario tradicional, intern
 #### Reglas confirmadas
 
 - Cada arma ocupa un slot fijo.
+- El contrato admite como máximo diez slots numéricos: las teclas `1`–`9` seleccionan los slots equivalentes y `0` representa el slot 10.
+- La cantidad de slots activos es una configuración de 1 a 10 independiente de la capacidad máxima. Puede limitarse, por ejemplo, a cinco armas sin rehacer input ni netcode.
 - El slot 1 corresponde a la pistola inicial.
 - Recoger por primera vez un arma desbloquea su slot, concede munición inicial y la equipa automáticamente.
 - Recoger de nuevo un arma ya desbloqueada suma munición.

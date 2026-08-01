@@ -39,7 +39,7 @@ namespace Unity.MP_FPS
         public uint WeaponId;
 
         [Min(1)]
-        [Tooltip("Reserved numeric selection slot. Current game design uses slots 1 through 8.")]
+        [Tooltip("Reserved numeric selection slot. Supported slots are 1-10; keyboard 0 selects slot 10.")]
         public int Slot = 1;
 
         public string WeaponName = "Assault Rifle";
@@ -125,9 +125,10 @@ namespace Unity.MP_FPS
                 return false;
             }
 
-            if (Slot is < 1 or > 8)
+            if (Slot is < 1 or > WeaponRegistry.MaxSupportedSlots)
             {
-                validationError = $"Slot {Slot} is outside the supported 1-8 range.";
+                validationError =
+                    $"Slot {Slot} is outside the supported 1-{WeaponRegistry.MaxSupportedSlots} range.";
                 return false;
             }
 

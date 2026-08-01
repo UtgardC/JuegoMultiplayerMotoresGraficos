@@ -292,7 +292,7 @@ namespace Unity.MP_FPS
                      in SystemAPI.Query<
                              RefRW<PredictedPlayerGhost>,
                              RefRO<PlayerClientCommandInputLookup>,
-                             RefRO<PlayerGhost.EquippedWeaponState>>()
+                             RefRW<PlayerGhost.EquippedWeaponState>>()
                          .WithEntityAccess()
                          .WithAll<Simulate, GhostGameObjectLink>())
             {
@@ -316,6 +316,42 @@ namespace Unity.MP_FPS
                 {
                     // get movement index for the last frame we are going to process
                     var commandInput = commands[predictedClient.BeginInputIndex + predictedClient.InputCount - 1];
+                    int playerNetworkId = ghostOwnerLookup[entity].NetworkId;
+                    byte requestedWeaponSlot = commandInput.PlayerInput.RequestedWeaponSlot;
+                    if (LogWeaponSlotRequest(playerNetworkId, requestedWeaponSlot))
+                    {
+                        if (OwnedWeaponStateUtility.TryGetOwnedWeaponBySlot(
+                                ownedWeapons,
+                                requestedWeaponSlot,
+                                out PlayerGhost.OwnedWeaponState selectedWeapon))
+                        {
+                            uint previousWeaponId = equippedWeaponId;
+                            bool changedWeapon = previousWeaponId != selectedWeapon.WeaponId;
+
+                            equippedWeapon.ValueRW.EquippedWeaponId = selectedWeapon.WeaponId;
+                            equippedWeaponId = selectedWeapon.WeaponId;
+                            predictedPlayer.ValueRW.EquippedWeaponID = selectedWeapon.WeaponId;
+                            predictedPlayer.ValueRW.CurrentAmmo = selectedWeapon.Ammo;
+
+                            if (changedWeapon)
+                            {
+                                predictedPlayer.ValueRW.ControllerState.IsReloadingState = false;
+                                predictedPlayer.ValueRW.ReloadTimer = 0f;
+                            }
+
+                            Debug.Log(
+                                $"[Server][WeaponSlotEquip] player={playerNetworkId}, " +
+                                $"slot={selectedWeapon.Slot}, weapon={selectedWeapon.WeaponId}, " +
+                                $"previous={previousWeaponId}, changed={changedWeapon}.");
+                        }
+                        else
+                        {
+                            Debug.Log(
+                                $"[Server][WeaponSlotEquip] Ignored player={playerNetworkId}, " +
+                                $"slot={requestedWeaponSlot}; slot is not owned.");
+                        }
+                    }
+
                     if (commandInput.TryGetPlayerMovementInput(predictedPlayer.ValueRO.InputIndex, out var input))
                     {
                         playerGhost.ServerMovementInput = input;
@@ -616,6 +652,27 @@ namespace Unity.MP_FPS
             ecb.Dispose();
 
             s_PlayerMovementActive = false;
+        }
+
+        private static bool LogWeaponSlotRequest(int playerNetworkId, byte requestedSlot)
+        {
+            if (requestedSlot == 0)
+            {
+                return false;
+            }
+
+            if (!WeaponManager.IsWeaponSlotActive(requestedSlot))
+            {
+                Debug.LogWarning(
+                    $"[Server][WeaponSlotInput] Ignored player={playerNetworkId}, " +
+                    $"slot={requestedSlot}; active range is 1-{WeaponManager.ActiveWeaponSlotCount}.");
+                return false;
+            }
+
+            Debug.Log(
+                $"[Server][WeaponSlotInput] Received player={playerNetworkId}, " +
+                $"slot={requestedSlot}.");
+            return true;
         }
     }
 }

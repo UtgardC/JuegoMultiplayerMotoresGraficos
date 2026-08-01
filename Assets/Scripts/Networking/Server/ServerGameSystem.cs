@@ -263,6 +263,32 @@ namespace Unity.MP_FPS
                 Slot = weaponSlot,
                 Ammo = magazineSize
             });
+
+            int ownedWeaponCount = 1;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            WeaponRegistry weaponRegistry = WeaponManager.Instance.WeaponRegistry;
+            if (weaponRegistry.EnableDevelopmentOwnedWeaponSeed &&
+                weaponRegistry.TryGetWeaponDataBySlot(
+                    weaponRegistry.DevelopmentOwnedWeaponSeedSlot,
+                    out WeaponData developmentWeapon) &&
+                developmentWeapon.WeaponId != weaponId)
+            {
+                int developmentAmmo = developmentWeapon.ResolvedInitialAmmo;
+                ecb.AppendToBuffer(playerEntity, new PlayerGhost.OwnedWeaponState
+                {
+                    WeaponId = developmentWeapon.WeaponId,
+                    Slot = developmentWeapon.Slot,
+                    Ammo = developmentAmmo
+                });
+                ownedWeaponCount++;
+
+                Debug.Log(
+                    $"[Server][WeaponSlotSeed] player={playerName}, " +
+                    $"weapon={developmentWeapon.WeaponId}, slot={developmentWeapon.Slot}, " +
+                    $"ammo={developmentAmmo}. Development validation only.");
+            }
+#endif
+
             ecb.AddComponent(playerEntity, new PlayerCharacterInitialized());
             ecb.SetComponentEnabled<PlayerCharacterInitialized>(playerEntity, false);
 
@@ -303,7 +329,7 @@ namespace Unity.MP_FPS
             }
 
             Debug.Log(
-                $"[Server][OwnedWeapons] player={playerName}, count=1, " +
+                $"[Server][OwnedWeapons] player={playerName}, count={ownedWeaponCount}, " +
                 $"equipped={weaponId}, slot={weaponSlot}, ammo={magazineSize}.");
         }
 
