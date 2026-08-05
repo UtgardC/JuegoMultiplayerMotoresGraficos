@@ -27,7 +27,6 @@ MonoBehaviour:
   HudIcon: {fileID: 0}
   FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 271b738655c370f489b08eb43af979e8, type: 3}
   ThirdPersonWorldModelPrefab: {fileID: 8868570998679728953, guid: 9239043c89957e448b59b53538c307a7, type: 3}
-  PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:
       m_AssetGUID: 

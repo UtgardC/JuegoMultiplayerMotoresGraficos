@@ -7,6 +7,7 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.NetCode;
 using Unity.Physics;
+using Unity.Mathematics;
 using Random = Unity.Mathematics.Random;
 using Unity.Transforms;
 using Collider = UnityEngine.Collider;
@@ -77,8 +78,193 @@ namespace Unity.MP_FPS
             HandleRematchPlayerLifecycleReset(ref state, ecb);
             if (LeaderboardManager.ServerInstance?.IsMatchFinished != true)
             {
+                HandleWeaponPickups(ref state);
                 HandleDeathZones(ref state);
                 HandlePlayerDeathAndRespawn(ref state, ecb);
+            }
+        }
+
+        private void HandleWeaponPickups(ref SystemState state)
+        {
+            if (WeaponManager.Instance == null || WeaponManager.Instance.WeaponRegistry == null)
+            {
+                return;
+            }
+
+            WeaponRegistry weaponRegistry = WeaponManager.Instance.WeaponRegistry;
+            LeaderboardManager leaderboard = LeaderboardManager.ServerInstance;
+            float deltaTime = SystemAPI.Time.DeltaTime;
+            var pickups = WeaponPickupSpawnPoint.ActiveSpawnPoints;
+
+            // Pickups are the outer loop deliberately: once one player wins the
+            // authoritative overlap, Available flips immediately and no second
+            // player can consume the same pickup during this server update.
+            for (int pickupIndex = 0; pickupIndex < pickups.Count; pickupIndex++)
+            {
+                WeaponPickupSpawnPoint pickup = pickups[pickupIndex];
+                if (pickup == null ||
+                    pickup.WeaponId == WeaponPickupSpawnPoint.InvalidWeaponId)
+                {
+                    continue;
+                }
+
+                WeaponData weaponData = weaponRegistry.GetWeaponData(pickup.WeaponId);
+                if (weaponData == null || !weaponRegistry.IsWeaponSlotActive(weaponData.Slot))
+                {
+                    continue;
+                }
+
+                if (!pickup.HasPublishedState &&
+                    leaderboard != null &&
+                    leaderboard.TryPublishWeaponPickupState(
+                        pickup.PickupId,
+                        pickup.WeaponId,
+                        pickup.Available ? (byte)1 : (byte)0))
+                {
+                    pickup.MarkStatePublished();
+                }
+
+                if (!pickup.Available)
+                {
+                    pickup.TickRespawn(deltaTime);
+
+                    if (pickup.RespawnRemainingSeconds > 0f)
+                    {
+                        continue;
+                    }
+
+                    // A pickup never reappears underneath a player. Once its
+                    // timer expires, the volume must become empty before the
+                    // server publishes it as available again.
+                    bool hasLivingPlayerInside = false;
+                    foreach (var playerGhost in SystemAPI.Query<RefRO<PredictedPlayerGhost>>())
+                    {
+                        if (playerGhost.ValueRO.CurrentHealth > 0f &&
+                            pickup.ContainsWorldPoint(
+                                (Vector3)playerGhost.ValueRO.ControllerState.CurrentPosition))
+                        {
+                            hasLivingPlayerInside = true;
+                            break;
+                        }
+                    }
+
+                    if (hasLivingPlayerInside)
+                    {
+                        continue;
+                    }
+
+                    pickup.MakeAvailableFromServer();
+                    if (leaderboard != null &&
+                        leaderboard.TryPublishWeaponPickupState(
+                            pickup.PickupId,
+                            pickup.WeaponId,
+                            1))
+                    {
+                        pickup.MarkStatePublished();
+                    }
+
+                    Debug.Log(
+                        $"[Server][WeaponPickupRespawn] id={pickup.PickupId}, " +
+                        $"weapon={weaponData.WeaponId}, available=1.");
+                }
+
+                foreach (var (playerGhost, equippedWeapon, ghostOwner, ownedWeapons) in
+                         SystemAPI.Query<RefRW<PredictedPlayerGhost>,
+                             RefRW<PlayerGhost.EquippedWeaponState>,
+                             RefRO<GhostOwner>,
+                             DynamicBuffer<PlayerGhost.OwnedWeaponState>>())
+                {
+                    if (playerGhost.ValueRO.CurrentHealth <= 0f ||
+                        !pickup.ContainsWorldPoint(
+                            (Vector3)playerGhost.ValueRO.ControllerState.CurrentPosition))
+                    {
+                        continue;
+                    }
+
+                    if (OwnedWeaponStateUtility.TryGetAmmo(
+                            ownedWeapons,
+                            weaponData.WeaponId,
+                            out int currentAmmo))
+                    {
+                        int maxAmmo = math.max(0, weaponData.MaxAmmo);
+                        if (currentAmmo >= maxAmmo || weaponData.RepeatedPickupAmmo <= 0)
+                        {
+                            // Full ammo (or a zero-value grant) must not consume
+                            // the pickup, leaving it available for another player.
+                            continue;
+                        }
+
+                        int updatedAmmo = math.min(
+                            maxAmmo,
+                            currentAmmo + weaponData.RepeatedPickupAmmo);
+                        if (updatedAmmo <= currentAmmo ||
+                            !OwnedWeaponStateUtility.TrySetAmmo(
+                                ownedWeapons,
+                                weaponData.WeaponId,
+                                updatedAmmo))
+                        {
+                            continue;
+                        }
+
+                        if (equippedWeapon.ValueRO.EquippedWeaponId == weaponData.WeaponId)
+                        {
+                            playerGhost.ValueRW.CurrentAmmo = updatedAmmo;
+                        }
+
+                        pickup.ConsumeFromServer();
+                        if (leaderboard != null &&
+                            leaderboard.TryPublishWeaponPickupState(
+                                pickup.PickupId,
+                                pickup.WeaponId,
+                                0))
+                        {
+                            pickup.MarkStatePublished();
+                        }
+
+                        Debug.Log(
+                            $"[Server][WeaponPickup] mode=repeated, " +
+                            $"pickup={pickup.PickupId}, " +
+                            $"player={ghostOwner.ValueRO.NetworkId}, " +
+                            $"weapon={weaponData.WeaponId}, slot={weaponData.Slot}, " +
+                            $"ammo={currentAmmo}->{updatedAmmo}, available=0.");
+                        break;
+                    }
+
+                    int grantedAmmo = math.clamp(
+                        weaponData.InitialAmmo,
+                        0,
+                        math.max(0, weaponData.MaxAmmo));
+
+                    ownedWeapons.Add(new PlayerGhost.OwnedWeaponState
+                    {
+                        WeaponId = weaponData.WeaponId,
+                        Slot = weaponData.Slot,
+                        Ammo = grantedAmmo
+                    });
+
+                    equippedWeapon.ValueRW.EquippedWeaponId = weaponData.WeaponId;
+                    playerGhost.ValueRW.EquippedWeaponID = weaponData.WeaponId;
+                    playerGhost.ValueRW.CurrentAmmo = grantedAmmo;
+                    playerGhost.ValueRW.WeaponSwitchLockoutRemaining =
+                        weaponRegistry.ResolvedWeaponSwitchLockoutSeconds;
+                    pickup.ConsumeFromServer();
+                    if (leaderboard != null &&
+                        leaderboard.TryPublishWeaponPickupState(
+                            pickup.PickupId,
+                            pickup.WeaponId,
+                            0))
+                    {
+                        pickup.MarkStatePublished();
+                    }
+
+                    Debug.Log(
+                        $"[Server][WeaponPickup] mode=initial, " +
+                        $"pickup={pickup.PickupId}, " +
+                        $"player={ghostOwner.ValueRO.NetworkId}, " +
+                        $"weapon={weaponData.WeaponId}, slot={weaponData.Slot}, " +
+                        $"ammo={grantedAmmo}, available=0.");
+                    break;
+                }
             }
         }
 

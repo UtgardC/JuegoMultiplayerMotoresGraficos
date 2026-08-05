@@ -7,6 +7,7 @@ namespace Unity.MP_FPS
     public class WeaponRegistry : ScriptableObject
     {
         public const int MaxSupportedSlots = 10;
+        public const float MinWeaponSlotHorizontalPadding = 5f;
 
         [Header("Slot Configuration")]
         [Range(1, MaxSupportedSlots)]
@@ -17,6 +18,38 @@ namespace Unity.MP_FPS
         [Min(0f)]
         [Tooltip("Seconds after an accepted weapon change during which shooting is blocked. Zero disables the lockout.")]
         public float WeaponSwitchLockoutSeconds = 0.2f;
+
+        [Header("Weapon Slot HUD")]
+        [Range(0f, 1f)]
+        [Tooltip("Opacity of slots the player has not acquired.")]
+        public float UnavailableWeaponSlotOpacity = 0.2f;
+
+        [Tooltip("Tint of the frame, icon and number for unavailable slots.")]
+        public Color UnavailableWeaponSlotColor = Color.gray;
+
+        [Range(0f, 1f)]
+        [Tooltip("Opacity of acquired weapon slots.")]
+        public float AvailableWeaponSlotOpacity = 0.4f;
+
+        [Tooltip("Tint of the frame, icon and number for acquired weapon slots.")]
+        public Color AvailableWeaponSlotColor = Color.white;
+
+        [Min(MinWeaponSlotHorizontalPadding)]
+        [Tooltip("Space between the frame, icon and slot number. Kept at 5 px or greater.")]
+        public float WeaponSlotHorizontalPadding = MinWeaponSlotHorizontalPadding;
+
+        [Header("Weapon Pickup Presentation")]
+        [Min(0f)]
+        [Tooltip("Brightness pulse cycles per second. Zero disables animation.")]
+        public float WeaponPickupPulseCyclesPerSecond = 0.75f;
+
+        [Range(0f, 2f)]
+        [Tooltip("Lowest brightness multiplier used by map weapon pickups.")]
+        public float WeaponPickupPulseMinBrightness = 0.7f;
+
+        [Range(0f, 2f)]
+        [Tooltip("Highest brightness multiplier used by map weapon pickups.")]
+        public float WeaponPickupPulseMaxBrightness = 1f;
 
         [Header("Development Validation")]
         [Tooltip("Editor/Development Build only: grants every registered weapon in an active slot at spawn. This takes priority over the single-weapon seed below.")]
@@ -35,6 +68,26 @@ namespace Unity.MP_FPS
 
         public float ResolvedWeaponSwitchLockoutSeconds =>
             Mathf.Max(0f, WeaponSwitchLockoutSeconds);
+
+        public float ResolvedUnavailableWeaponSlotOpacity =>
+            Mathf.Clamp01(UnavailableWeaponSlotOpacity);
+
+        public float ResolvedAvailableWeaponSlotOpacity =>
+            Mathf.Clamp01(AvailableWeaponSlotOpacity);
+
+        public float ResolvedWeaponSlotHorizontalPadding =>
+            Mathf.Max(MinWeaponSlotHorizontalPadding, WeaponSlotHorizontalPadding);
+
+        public float ResolvedWeaponPickupPulseCyclesPerSecond =>
+            Mathf.Max(0f, WeaponPickupPulseCyclesPerSecond);
+
+        public float ResolvedWeaponPickupPulseMinBrightness =>
+            Mathf.Clamp(WeaponPickupPulseMinBrightness, 0f, 2f);
+
+        public float ResolvedWeaponPickupPulseMaxBrightness =>
+            Mathf.Max(
+                ResolvedWeaponPickupPulseMinBrightness,
+                Mathf.Clamp(WeaponPickupPulseMaxBrightness, 0f, 2f));
 
         public bool IsWeaponSlotActive(int slot) =>
             slot >= 1 && slot <= ResolvedActiveWeaponSlotCount;
@@ -134,6 +187,32 @@ namespace Unity.MP_FPS
             if (WeaponSwitchLockoutSeconds < 0f)
             {
                 validationError = "Weapon switch lockout cannot be negative.";
+                return false;
+            }
+
+            if (UnavailableWeaponSlotOpacity is < 0f or > 1f ||
+                AvailableWeaponSlotOpacity is < 0f or > 1f)
+            {
+                validationError = "Weapon slot HUD opacities must stay between zero and one.";
+                return false;
+            }
+
+            if (WeaponSlotHorizontalPadding < MinWeaponSlotHorizontalPadding)
+            {
+                validationError =
+                    $"Weapon slot HUD padding cannot be lower than " +
+                    $"{MinWeaponSlotHorizontalPadding} px.";
+                return false;
+            }
+
+            if (WeaponPickupPulseCyclesPerSecond < 0f ||
+                WeaponPickupPulseMinBrightness is < 0f or > 2f ||
+                WeaponPickupPulseMaxBrightness is < 0f or > 2f ||
+                WeaponPickupPulseMinBrightness > WeaponPickupPulseMaxBrightness)
+            {
+                validationError =
+                    "Weapon pickup pulse requires a non-negative speed, brightness values " +
+                    "between zero and two, and min brightness not greater than max brightness.";
                 return false;
             }
 

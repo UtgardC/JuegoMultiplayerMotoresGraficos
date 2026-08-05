@@ -1,0 +1,72 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 600e1b9bafb249d0907133f228c0a442, type: 3}
+  m_Name: Rifle
+  m_EditorClassIdentifier: Assembly-CSharp::WeaponData
+  WeaponId: 3
+  Slot: 4
+  WeaponName: Assault Rifle
+  Type: 0
+  TriggerMode: 1
+  ReticleType: 0
+  FireIntervalSeconds: 0.2
+  Damage: 20
+  HitscanRange: 100
+  InitialAmmo: 20
+  RepeatedPickupAmmo: 20
+  MaxAmmo: 60
+  HudIcon: {fileID: 21300000, guid: bab7ffcd657612b4685e8558d75b3e1a, type: 3}
+  FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 271b738655c370f489b08eb43af979e8, type: 3}
+  ThirdPersonWorldModelPrefab: {fileID: 8868570998679728953, guid: 9239043c89957e448b59b53538c307a7, type: 3}
+  ProjectileGhostPrefab:
+    <GhostPrefab>k__BackingField:
+      m_AssetGUID: 
+      m_SubObjectName: 
+      m_SubObjectType: 
+      m_SubObjectGUID: 
+      m_EditorAssetChanged: 0
+    m_GhostGuid:
+      Value:
+        x: 0
+        y: 0
+        z: 0
+        w: 0
+  ProjectileHitVfxPrefab:
+    <GhostPrefab>k__BackingField:
+      m_AssetGUID: e0aa30b8adee8b44dac442776f34f5e7
+      m_SubObjectName: 
+      m_SubObjectType: 
+      m_SubObjectGUID: 
+      m_EditorAssetChanged: 0
+    m_GhostGuid:
+      Value:
+        x: 2332273166
+        y: 1152970458
+        z: 1998867629
+        w: 2120172534
+  MuzzleFlashVfxPrefab:
+    <GhostPrefab>k__BackingField:
+      m_AssetGUID: d5370334ebfc741919094c943fa694ee
+      m_SubObjectName: 
+      m_SubObjectType: 
+      m_SubObjectGUID: 
+      m_EditorAssetChanged: 0
+    m_GhostGuid:
+      Value:
+        x: 1127248733
+        y: 2437402558
+        z: 1237618833
+        w: 3997788915
+  WeaponFireSfx: {fileID: 11400000, guid: fc81bfa0b72614d498bbd910628ff6ef, type: 2}
+  Behavior: 0
+  AoeRadius: 5
+  ProjectileSpeed: 30

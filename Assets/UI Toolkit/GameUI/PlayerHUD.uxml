@@ -8,11 +8,8 @@
         </ui:VisualElement>
     </ui:VisualElement>
     <ui:VisualElement name="weapon-info-container" picking-mode="Ignore">
-        <ui:Label name="weapon-type-label" text="Weapon Name" enabled="true" style="display: none;"/>
-        <ui:VisualElement name="weapon-icon" style="display: none;"/>
         <ui:VisualElement name="ammo-container">
-            <ui:Label name="ammo-label" text="0"/>
-            <ui:Label name="ammo-reserve-label" text="Reserve: &#8734;" style="display: none;"/>
+            <ui:VisualElement name="ammo-digits-container" picking-mode="Ignore"/>
         </ui:VisualElement>
     </ui:VisualElement>
     <ui:VisualElement name="health-info-container" picking-mode="Ignore">

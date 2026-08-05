@@ -1502,11 +1502,13 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.9.
 
-**Estado:** implementación funcional completada el 5 de agosto de 2026; pendiente asignar los cinco sprites y validar visualmente en Unity.
+**Estado:** implementado y validado manualmente el 5 de agosto de 2026.
 
-**Alcance:** el HUD muestra una única cifra grande y siempre blanca de munición total, sin denominador de cargador, barra de progreso ni cambios cromáticos por cantidad restante. En la parte inferior se genera una fila fija `01…05`: todos los marcos permanecen visibles durante la ronda, los no poseídos aparecen grises al 20 % de opacidad, los poseídos blancos al 40 % y el equipado añade un borde inferior. Cada `WeaponData` expone `HudIcon` para asignar un sprite. Todos los iconos tienen `52 px` de alto y su ancho se calcula desde la proporción real del sprite; por tanto, cada marco adopta automáticamente el ancho de su arma. La composición horizontal es `padding + imagen + padding + número + padding`. `weaponSlotHorizontalPadding` se configura en `InGameHUD` y se limita a un mínimo de `5 px`, equivalente al margen derecho original. La fila se oculta al mostrar el resultado final.
+**Alcance:** el HUD muestra una única cifra de munición total, sin denominador de cargador, barra de progreso ni cambios cromáticos por cantidad restante. El valor usa tres dígitos mínimos (`000`, `002`, `023`) alineados a la derecha dentro de un marco fijo de `128×72 px`. Cada carácter vive en una celda centrada de `30 px`, de modo que `1`, `3` y `8` conservan el mismo avance horizontal aunque la fuente sea proporcional. Como representa el arma equipada, texto y borde usan el color `Available Weapon Slot Color`, mientras el marco completo usa `Available Weapon Slot Opacity`; ambos se actualizan en tiempo real desde `WeaponRegistry`. Los labels ocultos heredados de arma y reserva fueron retirados. En la parte inferior se genera una fila fija `01…05`: todos los marcos permanecen visibles durante la ronda y el equipado añade un borde inferior. Cada `WeaponData` expone `HudIcon` para asignar un sprite. Todos los iconos tienen `52 px` de alto y su ancho se calcula desde la proporción real del sprite; por tanto, cada marco adopta automáticamente el ancho de su arma. La composición horizontal es `padding + imagen + padding + número + padding`. Las opacidades y colores de los estados disponible/no disponible, junto al padding horizontal con mínimo de `5 px`, se configuran centralmente en la sección `Weapon Slot HUD` de `WeaponRegistry` y se aplican en tiempo real. La fila se oculta al mostrar el resultado final.
 
 **Cierre:** asignar los cinco sprites; verificar que posesión y arma equipada actualizan la fila, y que consumo/cero coinciden con servidor.
+
+**Corrección del 5 de agosto de 2026:** la primera versión intentaba llamar `GetSingletonEntity()` sobre una query que incluía el componente habilitable `GhostOwnerIsLocal`. Unity lanzaba `InvalidOperationException` antes de actualizar la posesión y todos los slots conservaban el aspecto no disponible. La entidad local ahora se obtiene desde el resultado filtrado de la query y la pertenencia se compara por el `WeaponId` estable del buffer replicado.
 
 ### F7.11 — Resetear arsenal en rematch
 
@@ -1514,7 +1516,9 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencias:** F6.7 y F7.8.
 
-**Alcance:** al reiniciar partida, todos vuelven a pistola/munición inicial aunque hubieran adquirido otras armas.
+**Estado:** cubierto estructuralmente por el reinicio de ciclo de vida de F6.7. El 5 de agosto de 2026 se validó manualmente que la munición vuelve al valor inicial tras rematch. Queda pendiente repetir la prueba con un arma adquirida después de F8.2 para confirmar también la pérdida del desbloqueo.
+
+**Alcance:** el rematch destruye la entidad anterior del jugador junto con su buffer `OwnedWeaponState` y crea una nueva mediante `SpawnPlayerCharacter`; con las ayudas de desarrollo desactivadas, el nuevo buffer contiene únicamente pistola y munición inicial. Al reiniciar partida, ningún arma o munición de la ronda anterior debe persistir.
 
 **Cierre:** dos partidas consecutivas no heredan arsenal.
 
@@ -1528,9 +1532,11 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.3.
 
-**Alcance:** referencia a `WeaponId`, tiempo de respawn y estado disponible controlado por servidor. Crear una única instancia de prueba.
+**Estado:** gameplay validado manualmente en 1P el 5 de agosto de 2026. Antes de validar F8.5, el contrato se migró de entidad horneada a prefab híbrido regular para permitir composición visual manual; queda pendiente una regresión breve después de mover la instancia a `GameScene`.
 
-**Cierre:** baking limpio y estado visible en host/cliente.
+**Alcance:** `WeaponPickupSpawnPoint` es un MonoBehaviour híbrido colocado como GameObject regular en `GameScene`, siguiendo el patrón ya usado por `JumpPad` y `DeathZone`. Expone `Pickup Id`, `Weapon`, `Respawn Delay Seconds` y una referencia explícita `Visual Root`. Un `SphereCollider` trigger define el volumen y su gizmo azul. El servidor recorre el registro estático de instancias activas y mantiene disponibilidad/timer autoritativos; la disponibilidad visible continúa replicándose por `WeaponPickupStateEntry`. `Pfb_WeaponPickupSpawnPoint` contiene un hijo vacío `VisualRoot` listo para recibir y posicionar manualmente el modelo. No debe colocarse dentro de una SubScene porque allí Unity convertiría y retiraría el MonoBehaviour en runtime.
+
+**Cierre:** una instancia regular registra su estado en servidor, adquisición/HUD siguen funcionando y host/cliente reciben las revisiones. La sincronización del `Visual Root` se cierra en F8.5.
 
 ### F8.2 — Adquisición inicial atómica
 
@@ -1538,9 +1544,13 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F8.1.
 
-**Alcance:** al colisionar, servidor desbloquea arma, concede munición inicial, autoequipa y consume el pickup una sola vez.
+**Estado:** implementado y validado manualmente en 1P el 5 de agosto de 2026: desbloqueo, munición inicial, autoequipado y logs server/client correctos. La contención atómica 2P se agrupa con la validación de F8.3 para evitar otra carga multijugador aislada.
+
+**Alcance:** el servidor recorre primero cada pickup disponible y después los jugadores dentro de su esfera. El primer jugador elegible agrega una única entrada al buffer `OwnedWeaponState`, recibe `min(InitialAmmo, MaxAmmo)`, autoequipa el arma, aplica el lockout configurado y cambia `Available` a `0` inmediatamente antes de continuar; así un segundo jugador no puede consumirlo en el mismo update. Si el jugador ya posee el arma, F8.2 no consume el pickup: la suma de munición repetida queda aislada para F8.3. `Development Grant All Weapons` quedó desactivado para que la prueba parta únicamente de la pistola.
 
 **Cierre:** dos jugadores llegando casi simultáneamente no lo consumen dos veces; el ganador puede usar el slot.
+
+**Validación preparada:** con el prefab como GameObject regular dentro de `GameScene`, acercarse con un jugador debe producir `[Server][WeaponPickup]`, autoequipar slot `02`, conceder la munición inicial del Subfusil y actualizar el HUD/cliente. La contención 2P puede agruparse con una prueba multijugador posterior.
 
 ### F8.3 — Pickup repetido y límite de munición
 
@@ -1548,7 +1558,9 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F8.2.
 
-**Alcance:** si ya posee el arma, sumar munición repetida sin autoequipar; si está al máximo, no consumir.
+**Estado:** implementado y validado manualmente el 5 de agosto de 2026 junto con F8.4. La suma, el límite, la conservación del arma equipada y la no consumición al máximo funcionaron como estaba previsto.
+
+**Alcance:** si ya posee el arma, el servidor suma `RepeatedPickupAmmo` y aplica `min(ammo + grant, MaxAmmo)` sin cambiar el arma equipada. Si el arma recogida sí era la equipada, también actualiza inmediatamente el espejo legacy de munición. Con munición máxima, grant cero o ausencia de beneficio real, no consume el pickup y lo deja disponible para otro jugador. El log `mode=repeated` registra munición anterior y final.
 
 **Cierre:** probar arma equipada/no equipada, espacio parcial y munición máxima.
 
@@ -1558,9 +1570,13 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F8.3.
 
-**Alcance:** ocultar/desactivar al consumir y restaurar al vencer timer de servidor.
+**Estado:** backend autoritativo y replicación implementados y validados manualmente el 5 de agosto de 2026. El temporizador, la espera hasta abandonar el volumen y las transiciones server/client funcionaron correctamente. Tras migrar el spawnpoint a GameObject regular se conserva la misma lógica; queda pendiente una regresión breve junto con F8.5.
 
-**Cierre:** todos los clientes ven disponibilidad consistente; un jugador dentro del volumen no fuerza consumos repetidos.
+**Alcance:** al consumir, el servidor inicia `RespawnDelaySeconds`; al vencer, el pickup solo vuelve a estar disponible cuando su esfera queda vacía, impidiendo ciclos automáticos si un jugador permanece encima. Cada spawnpoint posee un `PickupId` estable y único. El singleton replicado de partida publica un buffer `WeaponPickupStateEntry` con `PickupId`, `WeaponId`, `Available` y `Revision`; host y clientes registran cada transición. F8.5 consumirá este mismo contrato para ocultar/restaurar el modelo sin replicar animación por frame.
+
+**Cierre:** host y clientes reciben las mismas revisiones de disponibilidad; un jugador dentro del volumen no fuerza consumos repetidos. La comprobación visual del modelo queda heredada por F8.5.
+
+**Validación preparada:** consumir el Subfusil, permanecer dentro de la esfera más tiempo que el respawn y confirmar que no reaparece; salir del volumen debe producir `[Server][WeaponPickupRespawn]` y `[Client][WeaponPickupState] available=1`. Volver a entrar suma munición sin autoequipar si se había seleccionado otra arma. Con munición máxima no debe aparecer un nuevo consumo ni cambiar a `available=0`.
 
 ### F8.5 — Presentación del pickup
 
@@ -1568,9 +1584,11 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F8.4.
 
-**Alcance:** modelo del arma y parpadeo/pulso local derivado de disponibilidad; no replicar la animación frame a frame.
+**Estado:** implementación automática descartada antes de probarse y reemplazada el 5 de agosto de 2026 por composición visual manual; pendiente preparar el primer prefab y validar dentro de Unity.
 
-**Cierre:** se ve el arma correcta, desaparece al consumir y reaparece sincronizada.
+**Alcance:** cada prefab de pickup contiene un hijo `VisualRoot`. El diseñador coloca debajo el modelo deseado, ajusta manualmente posición, rotación y escala y asigna ese hijo al campo `Visual Root` del componente. Puede duplicar el prefab preparado para cada arma, cambiando `Pickup Id`, `Weapon` y el contenido visual. El MonoBehaviour consulta `WeaponPickupStateEntry`: activa `VisualRoot` con `Available=1` y lo desactiva con `Available=0`. `WeaponPickupVisualPulse` se agrega al visual en runtime y aplica mediante `MaterialPropertyBlock` un pulso suave de brillo local; si el shader no expone `_BaseColor` ni `_Color`, usa un pulso mínimo de escala. Velocidad y brillo mínimo/máximo se configuran globalmente en `WeaponRegistry > Weapon Pickup Presentation`. Se eliminó `WeaponData.PickupVisualPrefab` y el sistema de instanciación/fallback automática porque duplicaban responsabilidades y quitaban control de placement.
+
+**Cierre:** el modelo colocado manualmente se ve igual que en el prefab, pulsa suavemente, desaparece al consumir y reaparece sincronizado en host/cliente.
 
 ### F8.6 — Colocar spawnpoints reales
 
@@ -1578,7 +1596,7 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F8.5.
 
-**Alcance:** placement manual en mapa, un bloque por lote pequeño de armas/zonas.
+**Alcance:** duplicar los prefabs visuales preparados, asignar un `Pickup Id` único a cada instancia y hacer placement manual en mapa, un bloque por lote pequeño de armas/zonas.
 
 **Cierre:** recorrido manual de mapa sin pickups embebidos, inaccesibles o superpuestos.
 

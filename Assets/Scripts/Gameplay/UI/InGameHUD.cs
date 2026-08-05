@@ -1,6 +1,7 @@
 ﻿using UnityEngine;
 using UnityEngine.UIElements;
 using System.Collections.Generic;
+using Unity.Collections;
 using Unity.Entities;
 using Unity.NetCode;
 using UnityEngine.InputSystem.Users;
@@ -17,20 +18,20 @@ namespace Unity.MP_FPS
             public bool HasDefinition;
             public int Slot;
             public VisualElement Frame;
+            public VisualElement Icon;
+            public Label Number;
         }
 
         [Header("Reticle Configuration")] [SerializeField]
         private float reticleBaseSize = 80f;
 
-        [Header("Weapon Slot HUD")]
-        [SerializeField, Min(k_MinWeaponSlotHorizontalPadding)]
-        private float weaponSlotHorizontalPadding = k_MinWeaponSlotHorizontalPadding;
-
         // UI Element references
         private VisualElement m_RootElement;
         private ProgressBar m_HealthBar;
         private VisualElement m_PlayerHealthBarFill;
-        private Label m_AmmoLabel;
+        private VisualElement m_AmmoContainer;
+        private VisualElement m_AmmoDigitsContainer;
+        private readonly List<Label> m_AmmoDigitLabels = new();
         private VisualElement m_Reticle;
         private VisualElement m_WeaponInfoContainer;
         private VisualElement m_HealthInfoContainer;
@@ -62,7 +63,6 @@ namespace Unity.MP_FPS
         private const float k_ShotFeedbackDuration = 0.1f;
         private const int k_WeaponSlotCount = 5;
         private const float k_WeaponSlotIconHeight = 52f;
-        private const float k_MinWeaponSlotHorizontalPadding = 5f;
         private static readonly Color k_HealthBarColor = new Color(0.29f, 0.83f, 0.43f, 0.75f);
         private const string k_CrossReticleClass = "kits-reticle-cross";
         private const string k_TCrossReticleClass = "kits-reticle-tcross";
@@ -88,7 +88,14 @@ namespace Unity.MP_FPS
                 m_PlayerHealthBarFill = m_HealthBar.Q<VisualElement>(null, "unity-progress-bar__progress");
             }
 
-            m_AmmoLabel = m_RootElement.Q<Label>("ammo-label");
+            m_AmmoContainer = m_RootElement.Q<VisualElement>("ammo-container");
+            m_AmmoDigitsContainer = m_RootElement.Q<VisualElement>("ammo-digits-container");
+            if (m_AmmoDigitsContainer != null)
+            {
+                m_AmmoDigitsContainer.Clear();
+                m_AmmoDigitLabels.Clear();
+                UpdateAmmoCounter(0);
+            }
             m_Reticle = m_RootElement.Q<VisualElement>("player-reticle");
             m_WeaponInfoContainer = m_RootElement.Q<VisualElement>("weapon-info-container");
             m_HealthInfoContainer = m_RootElement.Q<VisualElement>("health-info-container");
@@ -173,9 +180,17 @@ namespace Unity.MP_FPS
             PredictedPlayerGhost playerData = default;
             bool hasLocalPlayer = m_EntityManager != null &&
                                   m_LocalPlayerQuery.TryGetSingleton(out playerData);
-            Entity localPlayerEntity = hasLocalPlayer
-                ? m_LocalPlayerQuery.GetSingletonEntity()
-                : Entity.Null;
+            Entity localPlayerEntity = Entity.Null;
+            if (hasLocalPlayer)
+            {
+                NativeArray<Entity> localPlayerEntities =
+                    m_LocalPlayerQuery.ToEntityArray(Allocator.Temp);
+                if (localPlayerEntities.Length > 0)
+                {
+                    localPlayerEntity = localPlayerEntities[0];
+                }
+                localPlayerEntities.Dispose();
+            }
 
             if (m_EntityManager != null &&
                 m_LocalNetworkIdQuery.TryGetSingleton(out NetworkId localNetworkId))
@@ -215,9 +230,10 @@ namespace Unity.MP_FPS
             }
 
             // Update Ammo Label
-            if (m_AmmoLabel != null)
+            if (m_AmmoDigitsContainer != null)
             {
-                m_AmmoLabel.text = playerData.CurrentAmmo.ToString();
+                UpdateAmmoCounter(playerData.CurrentAmmo);
+                UpdateAmmoCounterVisual();
             }
 
             // Update Reticle
@@ -401,6 +417,61 @@ namespace Unity.MP_FPS
             }
         }
 
+        private void UpdateAmmoCounterVisual()
+        {
+            if (m_AmmoContainer == null ||
+                m_AmmoDigitsContainer == null ||
+                WeaponManager.Instance == null ||
+                WeaponManager.Instance.WeaponRegistry == null)
+            {
+                return;
+            }
+
+            WeaponRegistry registry = WeaponManager.Instance.WeaponRegistry;
+            Color availableColor = registry.AvailableWeaponSlotColor;
+            m_AmmoContainer.style.opacity = registry.ResolvedAvailableWeaponSlotOpacity;
+            m_AmmoContainer.style.borderLeftColor = availableColor;
+            m_AmmoContainer.style.borderRightColor = availableColor;
+            m_AmmoContainer.style.borderTopColor = availableColor;
+            m_AmmoContainer.style.borderBottomColor = availableColor;
+            for (int i = 0; i < m_AmmoDigitLabels.Count; i++)
+            {
+                m_AmmoDigitLabels[i].style.color = availableColor;
+            }
+        }
+
+        private void UpdateAmmoCounter(int ammo)
+        {
+            if (m_AmmoDigitsContainer == null)
+            {
+                return;
+            }
+
+            string displayedAmmo = Mathf.Max(0, ammo).ToString("D3");
+            while (m_AmmoDigitLabels.Count < displayedAmmo.Length)
+            {
+                var digit = new Label
+                {
+                    pickingMode = PickingMode.Ignore
+                };
+                digit.AddToClassList("ammo-digit");
+                m_AmmoDigitsContainer.Add(digit);
+                m_AmmoDigitLabels.Add(digit);
+            }
+
+            while (m_AmmoDigitLabels.Count > displayedAmmo.Length)
+            {
+                int lastIndex = m_AmmoDigitLabels.Count - 1;
+                m_AmmoDigitLabels[lastIndex].RemoveFromHierarchy();
+                m_AmmoDigitLabels.RemoveAt(lastIndex);
+            }
+
+            for (int i = 0; i < displayedAmmo.Length; i++)
+            {
+                m_AmmoDigitLabels[i].text = displayedAmmo[i].ToString();
+            }
+        }
+
         private void EnsureWeaponSlotBarLayout()
         {
             if (m_WeaponSlotBar == null ||
@@ -411,8 +482,7 @@ namespace Unity.MP_FPS
             }
 
             WeaponRegistry registry = WeaponManager.Instance.WeaponRegistry;
-            float horizontalPadding =
-                Mathf.Max(k_MinWeaponSlotHorizontalPadding, weaponSlotHorizontalPadding);
+            float horizontalPadding = registry.ResolvedWeaponSlotHorizontalPadding;
             if (m_WeaponSlotRegistry == registry &&
                 Mathf.Approximately(m_WeaponSlotLayoutPadding, horizontalPadding) &&
                 m_WeaponSlotEntries.Count == k_WeaponSlotCount)
@@ -477,7 +547,9 @@ namespace Unity.MP_FPS
                     WeaponId = hasDefinition ? weaponData.WeaponId : uint.MaxValue,
                     HasDefinition = hasDefinition,
                     Slot = slot,
-                    Frame = frame
+                    Frame = frame,
+                    Icon = icon,
+                    Number = number
                 });
             }
         }
@@ -503,7 +575,7 @@ namespace Unity.MP_FPS
                 {
                     for (int ownedIndex = 0; ownedIndex < ownedWeapons.Length; ownedIndex++)
                     {
-                        if (ownedWeapons[ownedIndex].Slot == entry.Slot)
+                        if (ownedWeapons[ownedIndex].WeaponId == entry.WeaponId)
                         {
                             isOwned = true;
                             break;
@@ -516,6 +588,25 @@ namespace Unity.MP_FPS
                 entry.Frame.EnableInClassList("weapon-slot-unowned", !isOwned);
                 entry.Frame.EnableInClassList("weapon-slot-owned", isOwned);
                 entry.Frame.EnableInClassList("weapon-slot-equipped", isEquipped);
+
+                WeaponRegistry registry = m_WeaponSlotRegistry;
+                float slotOpacity = isOwned
+                    ? registry.ResolvedAvailableWeaponSlotOpacity
+                    : registry.ResolvedUnavailableWeaponSlotOpacity;
+                Color slotColor = isOwned
+                    ? registry.AvailableWeaponSlotColor
+                    : registry.UnavailableWeaponSlotColor;
+
+                entry.Frame.style.opacity = slotOpacity;
+                entry.Frame.style.borderLeftColor = slotColor;
+                entry.Frame.style.borderRightColor = slotColor;
+                entry.Frame.style.borderTopColor = slotColor;
+                entry.Frame.style.borderBottomColor = isEquipped
+                    ? registry.AvailableWeaponSlotColor
+                    : slotColor;
+                entry.Frame.style.borderBottomWidth = isEquipped ? 5f : 1f;
+                entry.Icon.style.unityBackgroundImageTintColor = slotColor;
+                entry.Number.style.color = slotColor;
             }
         }
 

@@ -57,6 +57,7 @@ namespace Gameplay.Leaderboard
         private bool _clientRematchVoteRequestPending;
         private bool _clientPendingRematchVote;
         private uint _clientLastLoggedRematchRevision;
+        private readonly Dictionary<int, uint> _clientPickupStateRevisions = new();
 
         public enum MatchPhase : byte
         {
@@ -142,6 +143,15 @@ namespace Gameplay.Leaderboard
             [GhostField] public byte WantsRematch;
         }
 
+        [InternalBufferCapacity(16)]
+        public struct WeaponPickupStateEntry : IBufferElementData
+        {
+            [GhostField] public int PickupId;
+            [GhostField] public uint WeaponId;
+            [GhostField] public byte Available;
+            [GhostField] public uint Revision;
+        }
+
         public static void AddPlayer(int networkId, FixedString64Bytes playerName)
         {
             _pendingPlayers ??= new Queue<(int, FixedString64Bytes)>();
@@ -188,6 +198,79 @@ namespace Gameplay.Leaderboard
                     return;
                 }
             }
+        }
+
+        public bool TryPublishWeaponPickupState(int pickupId, uint weaponId, byte available)
+        {
+            if (Role != MultiplayerRole.Server ||
+                GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated)
+            {
+                return false;
+            }
+
+            var states = GhostGameObject.GetGhostDynamicBuffer<WeaponPickupStateEntry>();
+            for (int i = 0; i < states.Length; i++)
+            {
+                WeaponPickupStateEntry entry = states[i];
+                if (entry.PickupId != pickupId)
+                {
+                    continue;
+                }
+
+                if (entry.WeaponId == weaponId && entry.Available == available)
+                {
+                    return true;
+                }
+
+                entry.WeaponId = weaponId;
+                entry.Available = available;
+                entry.Revision++;
+                states[i] = entry;
+                Debug.Log(
+                    $"[Server][WeaponPickupState] id={pickupId}, weapon={weaponId}, " +
+                    $"available={available}, revision={entry.Revision}.");
+                return true;
+            }
+
+            var newEntry = new WeaponPickupStateEntry
+            {
+                PickupId = pickupId,
+                WeaponId = weaponId,
+                Available = available,
+                Revision = 1
+            };
+            states.Add(newEntry);
+            Debug.Log(
+                $"[Server][WeaponPickupState] id={pickupId}, weapon={weaponId}, " +
+                $"available={available}, revision={newEntry.Revision}.");
+            return true;
+        }
+
+        public bool TryGetWeaponPickupState(int pickupId, out WeaponPickupStateEntry pickupState)
+        {
+            pickupState = default;
+            if (GhostGameObject == null ||
+                !GhostGameObject.IsGhostLinked() ||
+                !GhostGameObject.World.IsCreated)
+            {
+                return false;
+            }
+
+            var states = GhostGameObject.GetGhostDynamicBuffer<WeaponPickupStateEntry>();
+            for (int i = 0; i < states.Length; i++)
+            {
+                if (states[i].PickupId != pickupId)
+                {
+                    continue;
+                }
+
+                pickupState = states[i];
+                return true;
+            }
+
+            return false;
         }
 
         public void AddKill(int killer, int victim)
@@ -714,6 +797,7 @@ namespace Gameplay.Leaderboard
 
             LogClientMatchConfigOnce();
             LogClientScoreContractOnce();
+            LogClientWeaponPickupStateChanges();
             UpdateClientMatchClock(deltaTime);
             SendPendingClientRematchVoteRequest();
             LogClientRematchVoteContractIfChanged();
@@ -729,6 +813,25 @@ namespace Gameplay.Leaderboard
             while (GhostGameObject.ConsumeRPC(out PlayerJoinedEntryRpc joinRpc))
             {
                 ActionFeed.Instance.AnnouncePlayerJoined(joinRpc.PlayerName.ToString());
+            }
+        }
+
+        private void LogClientWeaponPickupStateChanges()
+        {
+            var states = GhostGameObject.GetGhostDynamicBuffer<WeaponPickupStateEntry>();
+            for (int i = 0; i < states.Length; i++)
+            {
+                WeaponPickupStateEntry entry = states[i];
+                if (_clientPickupStateRevisions.TryGetValue(entry.PickupId, out uint revision) &&
+                    revision == entry.Revision)
+                {
+                    continue;
+                }
+
+                _clientPickupStateRevisions[entry.PickupId] = entry.Revision;
+                Debug.Log(
+                    $"[Client][WeaponPickupState] id={entry.PickupId}, weapon={entry.WeaponId}, " +
+                    $"available={entry.Available}, revision={entry.Revision}.");
             }
         }
 

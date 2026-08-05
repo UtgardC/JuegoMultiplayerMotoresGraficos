@@ -24,10 +24,9 @@ MonoBehaviour:
   InitialAmmo: 10
   RepeatedPickupAmmo: 10
   MaxAmmo: 30
-  HudIcon: {fileID: 0}
+  HudIcon: {fileID: 21300000, guid: 752f487f40816af4586ed8c5c8233ec4, type: 3}
   FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 04dfdb87ddf08a44480c0a2374d831e6, type: 3}
   ThirdPersonWorldModelPrefab: {fileID: 6346024417390779307, guid: c896d9e19cbc9844e83a1e004dd368f4, type: 3}
-  PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:
       m_AssetGUID: 

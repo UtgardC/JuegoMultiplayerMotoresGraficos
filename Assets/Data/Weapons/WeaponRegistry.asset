@@ -14,7 +14,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WeaponRegistry
   ActiveWeaponSlotCount: 5
   WeaponSwitchLockoutSeconds: 0.6
-  EnableDevelopmentGrantAllWeapons: 1
+  UnavailableWeaponSlotOpacity: 0.2
+  UnavailableWeaponSlotColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+  AvailableWeaponSlotOpacity: 0.6
+  AvailableWeaponSlotColor: {r: 1, g: 1, b: 1, a: 1}
+  WeaponSlotHorizontalPadding: 5
+  WeaponPickupPulseCyclesPerSecond: 0.75
+  WeaponPickupPulseMinBrightness: 0.7
+  WeaponPickupPulseMaxBrightness: 1
+  EnableDevelopmentGrantAllWeapons: 0
   EnableDevelopmentOwnedWeaponSeed: 0
   DevelopmentOwnedWeaponSeedSlot: 1
   Weapons:

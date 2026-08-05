@@ -90,9 +90,6 @@ namespace Unity.MP_FPS
         [Tooltip("Optional weapon-only model cached on the shared third-person hand socket.")]
         public GameObject ThirdPersonWorldModelPrefab;
 
-        [Tooltip("Optional visual used by map pickups and dropped weapons.")]
-        public GameObject PickupVisualPrefab;
-
         [Header("Projectile Properties")]
         [Tooltip("The ghost prefab for the projectile to be spawned.")]
         public GhostSpawner.GhostReference ProjectileGhostPrefab;
