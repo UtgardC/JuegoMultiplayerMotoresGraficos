@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Gameplay.Leaderboard;
 using UnityEngine;
@@ -16,10 +17,7 @@ namespace Unity.MP_FPS
         public const uint InvalidWeaponId = uint.MaxValue;
 
         private static readonly List<WeaponPickupSpawnPoint> s_ActiveSpawnPoints = new();
-
-        [SerializeField, Min(1)]
-        [Tooltip("Stable map identifier. It must be unique for every placed pickup.")]
-        private int m_PickupId = 1;
+        private static readonly Dictionary<int, WeaponPickupSpawnPoint> s_PickupsById = new();
 
         [SerializeField]
         [Tooltip("Weapon granted by this pickup.")]
@@ -38,11 +36,23 @@ namespace Unity.MP_FPS
         private float m_RespawnRemainingSeconds;
         private bool m_Available = true;
         private bool m_HasPublishedState;
+        [NonSerialized] private int m_AutomaticPickupId;
 
         public static IReadOnlyList<WeaponPickupSpawnPoint> ActiveSpawnPoints =>
             s_ActiveSpawnPoints;
 
-        public int PickupId => Mathf.Max(1, m_PickupId);
+        public int PickupId
+        {
+            get
+            {
+                if (m_AutomaticPickupId == 0)
+                {
+                    m_AutomaticPickupId = CalculateAutomaticPickupId();
+                }
+
+                return m_AutomaticPickupId;
+            }
+        }
         public WeaponData Weapon => m_Weapon;
         public uint WeaponId => m_Weapon != null ? m_Weapon.WeaponId : InvalidWeaponId;
         public float RespawnDelaySeconds => Mathf.Max(0f, m_RespawnDelaySeconds);
@@ -54,6 +64,7 @@ namespace Unity.MP_FPS
         private static void ResetStaticState()
         {
             s_ActiveSpawnPoints.Clear();
+            s_PickupsById.Clear();
         }
 
         private void Awake()
@@ -70,16 +81,23 @@ namespace Unity.MP_FPS
             {
                 s_ActiveSpawnPoints.Add(this);
             }
+
+            RegisterAutomaticId();
         }
 
         private void OnDisable()
         {
             s_ActiveSpawnPoints.Remove(this);
+            if (m_AutomaticPickupId != 0 &&
+                s_PickupsById.TryGetValue(m_AutomaticPickupId, out WeaponPickupSpawnPoint registeredPickup) &&
+                registeredPickup == this)
+            {
+                s_PickupsById.Remove(m_AutomaticPickupId);
+            }
         }
 
         private void OnValidate()
         {
-            m_PickupId = Mathf.Max(1, m_PickupId);
             m_RespawnDelaySeconds = Mathf.Max(0f, m_RespawnDelaySeconds);
             ConfigureTrigger();
 
@@ -90,6 +108,100 @@ namespace Unity.MP_FPS
                     this);
                 m_VisualRoot = null;
             }
+        }
+
+        private void RegisterAutomaticId()
+        {
+            m_AutomaticPickupId = CalculateAutomaticPickupId();
+            if (s_PickupsById.TryGetValue(
+                    m_AutomaticPickupId,
+                    out WeaponPickupSpawnPoint registeredPickup) &&
+                registeredPickup != null &&
+                registeredPickup != this)
+            {
+                Debug.LogError(
+                    $"[WeaponPickup] Automatic ID collision ({m_AutomaticPickupId}) between " +
+                    $"'{GetStableHierarchyPath(registeredPickup.transform)}' and " +
+                    $"'{GetStableHierarchyPath(transform)}'. Move one pickup to a different " +
+                    "hierarchy position before playing.",
+                    this);
+                return;
+            }
+
+            s_PickupsById[m_AutomaticPickupId] = this;
+        }
+
+        private int CalculateAutomaticPickupId()
+        {
+            // string.GetHashCode and GetInstanceID are intentionally avoided:
+            // neither is guaranteed to match between the host and remote clients.
+            // The authored scene path plus the full hierarchy/sibling path is stable
+            // for every peer loading the same map.
+            unchecked
+            {
+                uint hash = 2166136261u;
+                AddToStableHash(ref hash, gameObject.scene.path);
+
+                Transform current = transform;
+                while (current != null)
+                {
+                    AddToStableHash(ref hash, current.name);
+                    AddToStableHash(ref hash, current.GetSiblingIndex());
+                    current = current.parent;
+                }
+
+                int result = (int)(hash & 0x7fffffffu);
+                return result == 0 ? 1 : result;
+            }
+        }
+
+        private static void AddToStableHash(ref uint hash, string value)
+        {
+            if (value == null)
+            {
+                AddToStableHash(ref hash, -1);
+                return;
+            }
+
+            for (int i = 0; i < value.Length; i++)
+            {
+                char character = value[i];
+                hash = (hash ^ (byte)character) * 16777619u;
+                hash = (hash ^ (byte)(character >> 8)) * 16777619u;
+            }
+
+            // Delimit strings so ["ab", "c"] cannot hash as ["a", "bc"].
+            hash = (hash ^ 0xffu) * 16777619u;
+        }
+
+        private static void AddToStableHash(ref uint hash, int value)
+        {
+            unchecked
+            {
+                hash = (hash ^ (byte)value) * 16777619u;
+                hash = (hash ^ (byte)(value >> 8)) * 16777619u;
+                hash = (hash ^ (byte)(value >> 16)) * 16777619u;
+                hash = (hash ^ (byte)(value >> 24)) * 16777619u;
+            }
+        }
+
+        private static string GetStableHierarchyPath(Transform target)
+        {
+            if (target == null)
+            {
+                return "<missing>";
+            }
+
+            var segments = new List<string>();
+            Transform current = target;
+            while (current != null)
+            {
+                segments.Add($"{current.name}[{current.GetSiblingIndex()}]");
+                current = current.parent;
+            }
+
+            segments.Reverse();
+            return $"{target.gameObject.scene.path}:{string.Join("/", segments)}";
         }
 
         private void Update()

@@ -21,9 +21,9 @@ MonoBehaviour:
   FireIntervalSeconds: 0.05
   Damage: 10
   HitscanRange: 50
-  InitialAmmo: 30
-  RepeatedPickupAmmo: 30
-  MaxAmmo: 150
+  InitialAmmo: 50
+  RepeatedPickupAmmo: 50
+  MaxAmmo: 250
   HudIcon: {fileID: 21300000, guid: 4d4b16415c02a414b877e61c3d863b46, type: 3}
   FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 0428da9dd4f07214bb86d17eae5de23c, type: 3}
   ThirdPersonWorldModelPrefab: {fileID: 1768016909106787653, guid: c7bded20ebf42f84593b942234d9d586, type: 3}

@@ -23,7 +23,7 @@ MonoBehaviour:
   HitscanRange: 25
   InitialAmmo: 10
   RepeatedPickupAmmo: 10
-  MaxAmmo: 30
+  MaxAmmo: 50
   HudIcon: {fileID: 21300000, guid: 48dfea9b49bf05a4ea4108113097ec9e, type: 3}
   FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 37fa19d7b0801c043a90686c7d6cc90c, type: 3}
   ThirdPersonWorldModelPrefab: {fileID: 7625534500732599760, guid: 199616d6c774a53448cc1678d700e064, type: 3}
