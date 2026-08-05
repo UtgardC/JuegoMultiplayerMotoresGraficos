@@ -12,23 +12,21 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 600e1b9bafb249d0907133f228c0a442, type: 3}
   m_Name: Shotgun
   m_EditorClassIdentifier: Assembly-CSharp::WeaponData
-  WeaponId: 3
-  Slot: 4
+  WeaponId: 2
+  Slot: 3
   WeaponName: Shotgun
-  Type: 1
-  TriggerMode: 1
+  Type: 2
+  TriggerMode: 0
   ReticleType: 2
   FireIntervalSeconds: 1
-  CooldownInMs: 1
-  Damage: 20
-  HitscanRange: 0
+  Damage: 50
+  HitscanRange: 25
   InitialAmmo: 10
   RepeatedPickupAmmo: 10
-  MaxAmmo: 10
-  MagazineSize: 10
-  ReloadTime: 3
-  FirstPersonViewModelPrefab: {fileID: 0}
-  ThirdPersonWorldModelPrefab: {fileID: 2988344315331986269, guid: 5c34b4e182de72b49823905b7090f92e, type: 3}
+  MaxAmmo: 30
+  HudIcon: {fileID: 0}
+  FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 37fa19d7b0801c043a90686c7d6cc90c, type: 3}
+  ThirdPersonWorldModelPrefab: {fileID: 7625534500732599760, guid: 199616d6c774a53448cc1678d700e064, type: 3}
   PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:
@@ -70,7 +68,6 @@ MonoBehaviour:
         z: 1237618833
         w: 3997788915
   WeaponFireSfx: {fileID: 11400000, guid: efa46b087affc004e90934acb0e499bb, type: 2}
-  WeaponReloadSfx: {fileID: 11400000, guid: 787dd818efa43da4f969b63e44de56b7, type: 2}
   Behavior: 0
   AoeRadius: 5
   ProjectileSpeed: 30

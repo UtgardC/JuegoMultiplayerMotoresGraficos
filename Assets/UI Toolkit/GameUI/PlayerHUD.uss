@@ -101,17 +101,80 @@
     right: auto;
 }
 
-#player-health-bar {
-    width: 100%;
-    height: 30px;
-    min-height: 30px;
-    -unity-background-image-tint-color: rgb(255, 255, 255);
-    flex-shrink: 0;
+#weapon-slot-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 18px;
+    display: flex;
+    flex-direction: row;
     justify-content: center;
+    align-items: flex-end;
 }
 
-#player-ammo-bar {
-    width: 85%;
+.weapon-slot-frame {
+    height: 64px;
+    margin-left: 3px;
+    margin-right: 3px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    background-color: rgba(8, 8, 8, 0.8);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-left-color: white;
+    border-right-color: white;
+    border-top-color: white;
+    border-bottom-color: white;
+}
+
+.weapon-slot-icon {
+    height: 52px;
+    flex-shrink: 0;
+    background-size: contain;
+    background-position-x: left 0;
+    background-position-y: center 0;
+    background-repeat: no-repeat;
+}
+
+.weapon-slot-number {
+    width: 28px;
+    flex-shrink: 0;
+    color: white;
+    font-size: 20px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-right;
+    text-shadow: 1px 1px 2px black;
+}
+
+.weapon-slot-unowned {
+    opacity: 0.2;
+}
+
+.weapon-slot-owned {
+    opacity: 0.4;
+}
+
+.weapon-slot-unowned .weapon-slot-icon {
+    -unity-background-image-tint-color: rgb(128, 128, 128);
+}
+
+.weapon-slot-owned .weapon-slot-icon {
+    -unity-background-image-tint-color: white;
+}
+
+.weapon-slot-equipped {
+    border-bottom-width: 5px;
+    border-bottom-color: white;
+}
+
+#player-health-bar {
+    width: 100%;
     height: 30px;
     min-height: 30px;
     -unity-background-image-tint-color: rgb(255, 255, 255);
@@ -129,12 +192,13 @@
 }
 
 #ammo-label {
-    font-size: 16px;
+    font-size: 48px;
     color: white;
     -unity-font-style: bold;
     text-shadow: 1px 1px 2px rgb(0, 0, 0);
-    margin-right: 10px; /* Space between label and bar */
+    margin-right: 0;
     flex-shrink: 0; /* Prevent text from shrinking */
+    -unity-text-align: middle-right;
 }
 
 #weapon-type-label {

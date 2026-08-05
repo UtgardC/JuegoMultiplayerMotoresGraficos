@@ -266,25 +266,13 @@ namespace Unity.MP_FPS
                     predictedPlayer.ValueRW.WeaponCooldown += deltaTime;
                 }
 
-                if (predictedPlayer.ValueRO.ControllerState.IsReloadingState)
+                if (predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining > 0f)
                 {
-                    predictedPlayer.ValueRW.ReloadTimer -= deltaTime;
-                    if (predictedPlayer.ValueRO.ReloadTimer <= 0f)
-                    {
-                        predictedPlayer.ValueRW.ControllerState.IsReloadingState = false;
-                        var weaponData =
-                            WeaponManager.Instance.WeaponRegistry.GetWeaponData(
-                                equippedWeaponId);
-                        if (weaponData != null &&
-                            OwnedWeaponStateUtility.TrySetAmmo(
-                                ownedWeapons,
-                                equippedWeaponId,
-                                weaponData.MagazineSize))
-                        {
-                            predictedPlayer.ValueRW.CurrentAmmo = weaponData.MagazineSize;
-                        }
-                    }
+                    predictedPlayer.ValueRW.WeaponSwitchLockoutRemaining = math.max(
+                        0f,
+                        predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining - deltaTime);
                 }
+
             }
 
             foreach (var (predictedPlayer, inputLookup, equippedWeapon,
@@ -335,14 +323,15 @@ namespace Unity.MP_FPS
 
                             if (changedWeapon)
                             {
-                                predictedPlayer.ValueRW.ControllerState.IsReloadingState = false;
-                                predictedPlayer.ValueRW.ReloadTimer = 0f;
+                                predictedPlayer.ValueRW.WeaponSwitchLockoutRemaining =
+                                    WeaponManager.Instance.WeaponRegistry.ResolvedWeaponSwitchLockoutSeconds;
                             }
 
                             Debug.Log(
                                 $"[Server][WeaponSlotEquip] player={playerNetworkId}, " +
                                 $"slot={selectedWeapon.Slot}, weapon={selectedWeapon.WeaponId}, " +
-                                $"previous={previousWeaponId}, changed={changedWeapon}.");
+                                $"previous={previousWeaponId}, changed={changedWeapon}, " +
+                                $"lockout={predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining:F3}s.");
                         }
                         else
                         {
@@ -372,23 +361,12 @@ namespace Unity.MP_FPS
                                 : 0;
                         predictedPlayer.ValueRW.CurrentAmmo = currentAmmo;
 
-                        bool wantsToReload = commandInput.PlayerInput.Reload;
                         bool wantsToShoot = commandInput.PlayerInput.Shoot;
-                        bool mustReload = wantsToShoot && currentAmmo <= 0;
-
-                        if ((wantsToReload || mustReload) &&
-                            !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
-                            currentAmmo < weaponData.MagazineSize)
-                        {
-                            predictedPlayer.ValueRW.ControllerState.IsReloadingState = true;
-                            predictedPlayer.ValueRW.ReloadTimer = weaponData.ReloadTime;
-                            predictedPlayer.ValueRW.LastReloadTick = serverTick;
-                        }
 
                         if (wantsToShoot &&
-                            !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
+                            predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining <= 0f &&
                             currentAmmo > 0 &&
-                            predictedPlayer.ValueRO.WeaponCooldown >= weaponData.CooldownInMs &&
+                            predictedPlayer.ValueRO.WeaponCooldown >= weaponData.FireIntervalSeconds &&
                             OwnedWeaponStateUtility.TryConsumeAmmo(
                                 ownedWeapons,
                                 equippedWeaponId,

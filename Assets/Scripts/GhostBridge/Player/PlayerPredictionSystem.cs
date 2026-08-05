@@ -117,24 +117,13 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                 predictedPlayer.ValueRW.WeaponCooldown += dt;
             }
 
-            if (predictedPlayer.ValueRO.ControllerState.IsReloadingState)
+            if (predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining > 0f)
             {
-                predictedPlayer.ValueRW.ReloadTimer -= dt;
-                if (predictedPlayer.ValueRO.ReloadTimer <= 0f)
-                {
-                    predictedPlayer.ValueRW.ControllerState.IsReloadingState = false;
-                    var weaponData =
-                        WeaponManager.Instance.WeaponRegistry.GetWeaponData(equippedWeaponId);
-                    if (weaponData != null &&
-                        OwnedWeaponStateUtility.TrySetAmmo(
-                            ownedWeapons,
-                            equippedWeaponId,
-                            weaponData.MagazineSize))
-                    {
-                        predictedPlayer.ValueRW.CurrentAmmo = weaponData.MagazineSize;
-                    }
-                }
+                predictedPlayer.ValueRW.WeaponSwitchLockoutRemaining = math.max(
+                    0f,
+                    predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining - dt);
             }
+
         }
 
         // ensure controller has been initialised
@@ -248,6 +237,17 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                     {
                         predictedPlayer.ValueRW.LocalLookYawPitchDegrees = input.LookYawPitchDegrees;
 
+                        if (input.RequestedWeaponSlot != 0 &&
+                            OwnedWeaponStateUtility.TryGetOwnedWeaponBySlot(
+                                ownedWeapons,
+                                input.RequestedWeaponSlot,
+                                out PlayerGhost.OwnedWeaponState selectedWeapon) &&
+                            selectedWeapon.WeaponId != equippedWeaponId)
+                        {
+                            predictedPlayer.ValueRW.WeaponSwitchLockoutRemaining =
+                                WeaponManager.Instance.WeaponRegistry.ResolvedWeaponSwitchLockoutSeconds;
+                        }
+
                         var weaponData =
                             WeaponManager.Instance.WeaponRegistry.GetWeaponData(equippedWeaponId);
                         if (weaponData != null)
@@ -261,23 +261,12 @@ public partial class PlayerPredictionSystem : SingletonSystem<PlayerPredictionSy
                                     : 0;
                             predictedPlayer.ValueRW.CurrentAmmo = currentAmmo;
 
-                            bool wantsToReload = input.Reload;
                             bool wantsToShoot = input.Shoot;
-                            bool mustReload = wantsToShoot && currentAmmo <= 0;
-
-                            if ((wantsToReload || mustReload) &&
-                                !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
-                                currentAmmo < weaponData.MagazineSize)
-                            {
-                                predictedPlayer.ValueRW.ControllerState.IsReloadingState = true;
-                                predictedPlayer.ValueRW.ReloadTimer = weaponData.ReloadTime;
-                                predictedPlayer.ValueRW.LastReloadTick = commandInput.Tick.TickIndexForValidTick;
-                            }
                             
                             if (wantsToShoot &&
-                                !predictedPlayer.ValueRO.ControllerState.IsReloadingState &&
+                                predictedPlayer.ValueRO.WeaponSwitchLockoutRemaining <= 0f &&
                                 currentAmmo > 0 &&
-                                predictedPlayer.ValueRO.WeaponCooldown >= weaponData.CooldownInMs &&
+                                predictedPlayer.ValueRO.WeaponCooldown >= weaponData.FireIntervalSeconds &&
                                 OwnedWeaponStateUtility.TryConsumeAmmo(
                                     ownedWeapons,
                                     equippedWeaponId,

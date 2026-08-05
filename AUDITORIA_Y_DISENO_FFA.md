@@ -18,7 +18,7 @@ La auditoría fue estática: se revisaron código, prefabs, escenas, datos, UI, 
 
 ## 2. Resumen ejecutivo
 
-El proyecto ya contiene una base multijugador considerable: conexión directa por IP y puerto, mundos cliente/servidor con NetCode for Entities, movimiento predicho, daño autoritativo, respawn, leaderboard, límite de tiempo y proyectiles replicados. No conviene reemplazar esa base.
+El proyecto ya contiene una base multijugador considerable: conexión directa por IP y puerto, mundos cliente/servidor con NetCode for Entities, movimiento predicho, daño autoritativo, respawn, leaderboard, límite de tiempo y un prototipo heredado de proyectiles replicados. No conviene reemplazar la base de red, aunque el prototipo de proyectiles queda fuera del juego objetivo.
 
 Sin embargo, el modelo de juego actual todavía es el de la plantilla:
 
@@ -119,7 +119,7 @@ El menú, HUD, leaderboard, pausa, respawn, carga y pantallas de conexión ya de
 | Munición | Cargador por arma, `R` para recargar y autorrecarga al vaciar | Munición total sin recarga | Contradice el objetivo |
 | Rifle | Hitscan autoritativo | Arma de disparo instantáneo | Base reutilizable |
 | Escopeta | Un proyectil único | Varios impactos dispersos en un disparo | No implementada como escopeta |
-| Proyectiles especiales | Ghosts, predicción visual, daño directo y AoE prototípicos | Cohetes/granadas en una etapa tardía | Existe una base, no una solución cerrada |
+| Proyectiles especiales | Ghosts, predicción visual, daño directo y AoE prototípicos | Fuera de alcance; ningún arma final usa proyectiles | Herencia a auditar y retirar después de estabilizar hitscan |
 | Pickups de armas | No existen | Pickups por colisión con respawn | No existe |
 | Arma soltada | No existe | Pickup dinámico con arma y munición restante | No existe |
 | Packs de salud | No existen | Curación limitada por vida máxima | No existe |
@@ -391,9 +391,9 @@ Cada arma debería declarar como datos, no como condicionales dispersos:
 - Munición obtenida al repetir pickup.
 - Munición máxima.
 - VFX, SFX, retícula y animaciones.
-- Datos específicos de dispersión o proyectil cuando corresponda.
+- Datos específicos de dispersión para la escopeta cuando corresponda.
 
-El campo actual `CooldownInMs` contiene valores en segundos (`0.1` y `1`) y se compara contra timers en segundos. Debe renombrarse conceptualmente para evitar errores de tuning.
+Desde el 5 de agosto de 2026, la cadencia se expresa únicamente mediante `FireIntervalSeconds`; el campo heredado `CooldownInMs` y sus consumidores fueron retirados.
 
 #### Munición
 
@@ -419,7 +419,7 @@ El personaje debería ser un único prefab de gameplay. Las armas visibles y sus
 
 #### Hitscan simple
 
-Para pistola, pistolón, subfusil, fusil y sniper:
+Para pistola, subfusil, fusil y sniper:
 
 - El servidor valida cadencia y munición.
 - El servidor realiza el raycast y aplica daño.
@@ -440,16 +440,11 @@ Para la escopeta:
 
 La “Shotgun” actual no implementa esto: está configurada como un proyectil único de daño directo.
 
-#### Proyectiles especiales
+#### Proyectiles especiales descartados
 
-Para cohetes y granadas:
+El catálogo final contiene únicamente pistola, subfusil, escopeta, fusil y sniper. Ninguna utiliza proyectiles simulados en vuelo: las cuatro armas comunes son hitscan simple y la escopeta es hitscan disperso mediante varios rayos. No se implementarán cohetes, lanzagranadas, granadas, daño de área ni daño propio explosivo.
 
-- El servidor crea y simula el proyectil autoritativo.
-- El estado relevante se replica como ghost.
-- El cliente puede crear una representación predicha y reconciliarla cuando llega el ghost.
-- Colisión, daño directo, daño de área, dueño y destrucción pertenecen al servidor.
-
-El proyecto ya tiene una base con movimiento, reconciliación, daño directo y AoE. Debe tratarse como prototipo para una fase tardía: su presencia no obliga a integrar ahora cohetes o granadas con el nuevo arsenal.
+La base heredada de movimiento, reconciliación, daño directo y AoE de proyectiles no forma parte del objetivo. Se conservará solo mientras puedan existir dependencias del template y luego se auditará y retirará por lotes, después de estabilizar las cinco armas definitivas.
 
 ### 5.7 Pickups de armas
 
@@ -525,7 +520,7 @@ Los valores de curación, tiempo de respawn y modelo deben ser datos configurabl
 | Disponibilidad de pickups | Servidor | Replicar estado; animación visual local |
 | Pickup dinámico soltado | Servidor | Ghost o entidad replicada con payload |
 | Hits hitscan | Servidor | Feedback visual predicho |
-| Proyectiles especiales | Servidor | Ghost más representación predicha opcional |
+| Proyectiles especiales | Fuera de alcance | El prototipo heredado se audita y retira; no agregar autoridad ni ghosts nuevos |
 | Skin/color | Servidor valida un ID permitido | Replicación cosmética, sin gameplay |
 
 ## 7. Menú, conexión y personalización
@@ -618,8 +613,8 @@ Ningún elemento de esta sección debería borrarse antes de una validación ind
 - Toda la rama de sprint.
 - Input `Sprint` en `Shift`, que debe convertirse en dash.
 - Detector de doble tap para dash.
-- Input, estado, timer, animaciones, HUD y SFX de recarga.
-- `MagazineSize` usado como cargador.
+- Input, estado, timer, animaciones, HUD y SFX de recarga. El gameplay y los campos de `WeaponData` quedaron retirados el 5 de agosto de 2026; los restos serializados heredados se auditarán en F12.4.
+- `MagazineSize` usado como cargador. Resuelto el 5 de agosto de 2026 al migrar los cinco assets a munición total explícita.
 - Selector de clase y `CharacterIndex`.
 - Prefabs completos Rifle y Shotgun como representación de “clase”.
 - `PlayerRifleEntityPrefab` y `PlayerShotgunEntityPrefab`.
@@ -635,7 +630,7 @@ La limpieza debe hacerse junto con el reemplazo funcional correspondiente, nunca
 - El driver de servidor reserva colas pensando en 1000 jugadores.
 - El respawn dura 5 segundos tanto en servidor como en UI mediante constantes separadas.
 - Los dos prefabs de jugador duplican tuning y ya difieren en velocidad de sprint.
-- `CooldownInMs` está expresado y consumido en segundos.
+- La cadencia heredada se guardaba en `CooldownInMs` pese a estar expresada en segundos. Resuelto el 5 de agosto de 2026 con `FireIntervalSeconds` como única fuente.
 - El HUD calcula el color de vida dividiendo por 100 en lugar de usar siempre `MaxHealth`.
 - `RespawnScreen.uxml` no tiene referencias serializadas; la UI activa usa `Respawn.uxml`.
 - La tabla ordena empates por menos deaths, pero la victoria actual considera ganadores a todos los empatados en kills.
@@ -723,7 +718,7 @@ Quitar paquetes o bootstrap de red prematuramente puede romper generación de wo
 | Soltar pistola al morir | Sí, si está equipada y tiene munición mayor que 0 |
 | Arma soltada con 0 balas | No crear pickup |
 | Gatillo | Configurable entre semiautomático y automático, siempre con click izquierdo |
-| Daño propio de explosivos | Sí; explosivos completos quedan para una etapa tardía |
+| Catálogo final | Pistola, subfusil, escopeta hitscan dispersa, fusil y sniper; sin armas de proyectiles ni explosivos |
 | Conexión visible al jugador | Solo host/cliente directo por IP y puerto |
 | Cosmética | Separada de gameplay y última prioridad |
 | Máximo de jugadores | 2 mínimo, 4 ideal validado, 8 techo |
@@ -745,7 +740,7 @@ Cuando se convierta este documento en tareas, cada bloque debería:
 - Comprobar muerte/respawn y fin de partida si modifica estado persistente del jugador.
 - Tener un criterio de reversión claro.
 
-La primera planificación debería priorizar coherencia del modelo de jugador y movimiento antes de construir pickups o ampliar el catálogo de armas. Los proyectiles especiales deberían quedar aislados hasta que arsenal, munición, pickups, daño y ciclo de vida estén estabilizados.
+La planificación debe priorizar coherencia del modelo de jugador y movimiento antes de construir pickups o consolidar el catálogo de armas. El prototipo de proyectiles debe permanecer aislado hasta que arsenal, munición, pickups, daño y ciclo de vida estén estabilizados; entonces se auditará y retirará por lotes.
 
 ## 13. Referencias técnicas de movimiento
 

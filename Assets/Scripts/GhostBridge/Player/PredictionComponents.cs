@@ -55,6 +55,7 @@ public struct PredictedPlayerGhost : IComponentData
     
     [GhostField] public uint EquippedWeaponID;
     [GhostField] public float WeaponCooldown;   // Timer to control rate of fire
+    [GhostField] public float WeaponSwitchLockoutRemaining;
     
     [GhostField] public int CurrentAmmo;
     [GhostField] public float LastDamageAmount;
@@ -62,7 +63,5 @@ public struct PredictedPlayerGhost : IComponentData
     [GhostField] public uint LastShotTick;
     [GhostField] public uint LastJumpTick;
     [GhostField] public uint LastLandTick;
-    [GhostField] public uint LastReloadTick;
     [GhostField] public uint LastGrenadeShotTick;
-    [GhostField] public float ReloadTimer;
 }

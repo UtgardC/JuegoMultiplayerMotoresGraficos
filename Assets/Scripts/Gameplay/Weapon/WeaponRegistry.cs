@@ -13,8 +13,16 @@ namespace Unity.MP_FPS
         [Tooltip("Numeric slots enabled for this game build. Keyboard 0 selects slot 10.")]
         public int ActiveWeaponSlotCount = MaxSupportedSlots;
 
+        [Header("Weapon Switching")]
+        [Min(0f)]
+        [Tooltip("Seconds after an accepted weapon change during which shooting is blocked. Zero disables the lockout.")]
+        public float WeaponSwitchLockoutSeconds = 0.2f;
+
         [Header("Development Validation")]
-        [Tooltip("Editor/Development Build only: grants one extra owned weapon at spawn to validate slot switching. Remove from the production loadout in F7.8.")]
+        [Tooltip("Editor/Development Build only: grants every registered weapon in an active slot at spawn. This takes priority over the single-weapon seed below.")]
+        public bool EnableDevelopmentGrantAllWeapons;
+
+        [Tooltip("Editor/Development Build only: grants one extra owned weapon at spawn to validate slot switching. Ignored while Grant All Weapons is enabled.")]
         public bool EnableDevelopmentOwnedWeaponSeed;
 
         [Range(1, MaxSupportedSlots)]
@@ -24,6 +32,9 @@ namespace Unity.MP_FPS
 
         public int ResolvedActiveWeaponSlotCount =>
             Mathf.Clamp(ActiveWeaponSlotCount, 1, MaxSupportedSlots);
+
+        public float ResolvedWeaponSwitchLockoutSeconds =>
+            Mathf.Max(0f, WeaponSwitchLockoutSeconds);
 
         public bool IsWeaponSlotActive(int slot) =>
             slot >= 1 && slot <= ResolvedActiveWeaponSlotCount;
@@ -120,6 +131,12 @@ namespace Unity.MP_FPS
                 return false;
             }
 
+            if (WeaponSwitchLockoutSeconds < 0f)
+            {
+                validationError = "Weapon switch lockout cannot be negative.";
+                return false;
+            }
+
             if (Weapons == null || Weapons.Count == 0)
             {
                 validationError = "The weapon registry is empty.";
@@ -158,7 +175,7 @@ namespace Unity.MP_FPS
                 }
             }
 
-            if (EnableDevelopmentOwnedWeaponSeed)
+            if (!EnableDevelopmentGrantAllWeapons && EnableDevelopmentOwnedWeaponSeed)
             {
                 if (!IsWeaponSlotActive(DevelopmentOwnedWeaponSeedSlot))
                 {

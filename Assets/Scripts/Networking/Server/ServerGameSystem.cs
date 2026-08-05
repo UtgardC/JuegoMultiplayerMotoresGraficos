@@ -235,12 +235,12 @@ namespace Unity.MP_FPS
             // Instantiate the player entity
             var playerEntity = ecb.Instantiate(playerEntityPrefabs.PlayerEntityPrefab);
 
-            // Keep the rifle as the temporary starting weapon until F7.8 switches
-            // the initial loadout to WeaponIds.Pistol.
-            const uint weaponId = WeaponIds.AssaultRifle;
-            
-            var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(weaponId);
-            var magazineSize = weaponData != null ? weaponData.MagazineSize : 30; // Default to 30 if weapon not found
+            // Registry order is presentation/configuration only. Every life starts
+            // from the explicit arena loadout: pistol in slot 1.
+            const uint weaponId = WeaponIds.Pistol;
+            WeaponRegistry weaponRegistry = WeaponManager.Instance.WeaponRegistry;
+            var weaponData = weaponRegistry.GetWeaponData(weaponId);
+            var initialAmmo = weaponData != null ? weaponData.InitialAmmo : 30;
             var weaponSlot = weaponData != null ? weaponData.Slot : (int)weaponId + 1;
 
             ecb.SetComponent(playerEntity, new GhostOwner { NetworkId = ownerNetworkId.Value });
@@ -251,7 +251,7 @@ namespace Unity.MP_FPS
                 MaxHealth = 100f,
                 CurrentHealth = 100f,
                 EquippedWeaponID = weaponId,
-                CurrentAmmo = magazineSize
+                CurrentAmmo = initialAmmo
             });
             ecb.SetComponent(playerEntity, new PlayerGhost.EquippedWeaponState
             {
@@ -261,19 +261,43 @@ namespace Unity.MP_FPS
             {
                 WeaponId = weaponId,
                 Slot = weaponSlot,
-                Ammo = magazineSize
+                Ammo = initialAmmo
             });
 
             int ownedWeaponCount = 1;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            WeaponRegistry weaponRegistry = WeaponManager.Instance.WeaponRegistry;
-            if (weaponRegistry.EnableDevelopmentOwnedWeaponSeed &&
+            if (weaponRegistry.EnableDevelopmentGrantAllWeapons)
+            {
+                for (int i = 0; i < weaponRegistry.Weapons.Count; i++)
+                {
+                    WeaponData developmentWeapon = weaponRegistry.Weapons[i];
+                    if (developmentWeapon == null ||
+                        developmentWeapon.WeaponId == weaponId ||
+                        !weaponRegistry.IsWeaponSlotActive(developmentWeapon.Slot))
+                    {
+                        continue;
+                    }
+
+                    ecb.AppendToBuffer(playerEntity, new PlayerGhost.OwnedWeaponState
+                    {
+                        WeaponId = developmentWeapon.WeaponId,
+                        Slot = developmentWeapon.Slot,
+                        Ammo = developmentWeapon.InitialAmmo
+                    });
+                    ownedWeaponCount++;
+                }
+
+                Debug.Log(
+                    $"[Server][WeaponGrantAll] player={playerName}, " +
+                    $"owned={ownedWeaponCount}. Development validation only.");
+            }
+            else if (weaponRegistry.EnableDevelopmentOwnedWeaponSeed &&
                 weaponRegistry.TryGetWeaponDataBySlot(
                     weaponRegistry.DevelopmentOwnedWeaponSeedSlot,
                     out WeaponData developmentWeapon) &&
                 developmentWeapon.WeaponId != weaponId)
             {
-                int developmentAmmo = developmentWeapon.ResolvedInitialAmmo;
+                int developmentAmmo = developmentWeapon.InitialAmmo;
                 ecb.AppendToBuffer(playerEntity, new PlayerGhost.OwnedWeaponState
                 {
                     WeaponId = developmentWeapon.WeaponId,
@@ -330,7 +354,7 @@ namespace Unity.MP_FPS
 
             Debug.Log(
                 $"[Server][OwnedWeapons] player={playerName}, count={ownedWeaponCount}, " +
-                $"equipped={weaponId}, slot={weaponSlot}, ammo={magazineSize}.");
+                $"equipped={weaponId}, slot={weaponSlot}, ammo={initialAmmo}.");
         }
 
         void HandlePlayerDeathAndRespawn(ref SystemState state, EntityCommandBuffer ecb)

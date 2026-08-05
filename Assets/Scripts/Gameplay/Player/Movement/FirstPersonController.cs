@@ -24,7 +24,6 @@ public class FirstPersonController : MonoBehaviour
         public static readonly int TurnSpeed = Animator.StringToHash("Turn"); //3P
         public static readonly int Shoot = Animator.StringToHash("Shoot");
         public static readonly int IsShooting = Animator.StringToHash("IsShooting");
-        public static readonly int Reload = Animator.StringToHash("Reload");
         public static readonly int Jump = Animator.StringToHash("Jump");
         public static readonly int Fall = Animator.StringToHash("Fall");
         public static readonly int IsInAir = Animator.StringToHash("IsInAir");
@@ -51,7 +50,6 @@ public class FirstPersonController : MonoBehaviour
             Fall = 1 << 1,
             Land = 1 << 2,
             Shoot = 1 << 3,
-            IsReloading = 1 << 4,
             IsHit = 1 << 5,
             JumpTrigger = 1 << 6,
             LandTrigger = 1 << 7,
@@ -93,13 +91,6 @@ public class FirstPersonController : MonoBehaviour
         {
             get => (StateFlags & (uint)StateFlag.Shoot) != 0;
             set => SetFlag(StateFlag.Shoot, value);
-        }
-
-        [GhostField(SendData = false)]
-        public bool IsReloadingState
-        {
-            get => (StateFlags & (uint)StateFlag.IsReloading) != 0;
-            set => SetFlag(StateFlag.IsReloading, value);
         }
 
         [GhostField(SendData = false)]
@@ -268,7 +259,6 @@ public class FirstPersonController : MonoBehaviour
     private uint _lastAnimatedShotTick = 0;
     private uint _lastAnimatedJumpTick = 0;
     private uint _lastAnimatedLandTick = 0;
-    private uint _lastAnimatedReloadTick = 0;
 
     private CharacterController m_Controller;
     public CharacterController CharacterController => m_Controller;
@@ -654,7 +644,9 @@ public class FirstPersonController : MonoBehaviour
             string simulation = ServerPlayerMovementSystem.PlayerMovementActive
                 ? $"server:{ServerPlayerMovementSystem.PlayerMovementTick}"
                 : $"prediction:{PlayerPredictionSystem.PlayerMovementTick}";
-            string role = m_PlayerGhost != null ? m_PlayerGhost.Role.ToString() : "unknown";
+            string role = m_PlayerGhost != null && m_PlayerGhost.GhostGameObject != null
+                ? m_PlayerGhost.Role.ToString()
+                : "unlinked";
             Collider resolvedGroundCollider = groundedByProbe
                 ? groundCollision.FlattestHitCollider
                 : groundedByMove
@@ -820,7 +812,7 @@ public class FirstPersonController : MonoBehaviour
         // Shooting
         if (ghostState.LastShotTick > _lastAnimatedShotTick)
         {
-            if (!ghostState.ControllerState.IsReloadingState && !animator.GetBool(AnimationParameters.IsShooting))
+            if (!animator.GetBool(AnimationParameters.IsShooting))
             {
                 if (m_EnableAnimationLogging)
                 {
@@ -831,33 +823,6 @@ public class FirstPersonController : MonoBehaviour
             }
 
             _lastAnimatedShotTick = ghostState.LastShotTick;
-        }
-
-        // Reloading
-        if (ghostState.LastReloadTick > _lastAnimatedReloadTick)
-        {
-            if (HasAnimatorParameter(animator, AnimationParameters.Reload,
-                    AnimatorControllerParameterType.Trigger))
-            {
-                if (m_EnableAnimationLogging)
-                {
-                    Debug.Log($"[ANIMATION] Firing RELOAD trigger at Tick: {ghostState.LastReloadTick.ToString()}");
-                }
-
-                animator.SetTrigger(AnimationParameters.Reload);
-            }
-
-            var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(ghostState.EquippedWeaponID);
-            if (weaponData != null && weaponData.WeaponReloadSfx != null)
-            {
-                Unity.MP_FPS.EventHandler eventHandler = FindAnimatorEventHandler(animator);
-                if (eventHandler != null)
-                {
-                    eventHandler.reloadSFX = weaponData.WeaponReloadSfx;
-                }
-            }
-
-            _lastAnimatedReloadTick = ghostState.LastReloadTick;
         }
 
         // Jumping

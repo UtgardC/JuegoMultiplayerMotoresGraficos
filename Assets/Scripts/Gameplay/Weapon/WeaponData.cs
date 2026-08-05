@@ -8,8 +8,10 @@ namespace Unity.MP_FPS
     {
         // Canonical mapping for the fixed arena slots: WeaponId = Slot - 1.
         public const uint Pistol = 0;
-        public const uint Shotgun = 3;
-        public const uint AssaultRifle = 4;
+        public const uint SubmachineGun = 1;
+        public const uint Shotgun = 2;
+        public const uint AssaultRifle = 3;
+        public const uint Sniper = 4;
     }
 
     public enum WeaponType
@@ -53,11 +55,8 @@ namespace Unity.MP_FPS
 
         [Header("Firing Mechanics")]
         [Min(0f)]
-        [Tooltip("Minimum time in seconds between two shots. Zero keeps the legacy value below.")]
+        [Tooltip("Minimum time in seconds between two shots.")]
         public float FireIntervalSeconds;
-
-        [Tooltip("Legacy field: despite its name, existing assets store seconds. Kept until consumers migrate.")]
-        public float CooldownInMs = 10f;
 
         [Min(0f)]
         public float Damage = 15f;
@@ -68,23 +67,22 @@ namespace Unity.MP_FPS
         public float HitscanRange = 100f;
 
         [Header("Arena Ammo")]
-        [Min(-1)]
-        [Tooltip("-1 inherits MagazineSize while legacy gameplay is still active.")]
-        public int InitialAmmo = -1;
+        [Min(0)]
+        [Tooltip("Total ammo granted the first time this weapon is acquired.")]
+        public int InitialAmmo = 30;
 
-        [Min(-1)]
-        [Tooltip("Ammo granted when collecting a weapon that is already owned. -1 inherits MagazineSize.")]
-        public int RepeatedPickupAmmo = -1;
+        [Min(0)]
+        [Tooltip("Ammo granted when collecting a weapon that is already owned.")]
+        public int RepeatedPickupAmmo = 30;
 
-        [Min(-1)]
-        [Tooltip("Maximum total ammo for this weapon. -1 inherits MagazineSize.")]
-        public int MaxAmmo = -1;
-
-        [Header("Legacy Magazine & Reloading")]
-        public int MagazineSize = 30;
-        public float ReloadTime = 2.0f; // Time in seconds
+        [Min(0)]
+        [Tooltip("Maximum total ammo the player can carry for this weapon.")]
+        public int MaxAmmo = 90;
 
         [Header("Presentation")]
+        [Tooltip("Sprite displayed in the persistent weapon-slot HUD.")]
+        public Sprite HudIcon;
+
         [Tooltip("Optional owner-only viewmodel prefab. It contains arms, this weapon, its Animator and muzzle point.")]
         public WeaponViewModel FirstPersonViewModelPrefab;
 
@@ -102,23 +100,10 @@ namespace Unity.MP_FPS
         public GhostSpawner.GhostReference ProjectileHitVfxPrefab;
         public GhostSpawner.GhostReference MuzzleFlashVfxPrefab;
         public SoundDef WeaponFireSfx;
-        public SoundDef WeaponReloadSfx;
 
         public ProjectileBehavior Behavior = ProjectileBehavior.DirectDamage;
         public float AoeRadius = 5f;
         public float ProjectileSpeed = 30f;
-
-        public float ResolvedFireIntervalSeconds =>
-            FireIntervalSeconds > 0f ? FireIntervalSeconds : Mathf.Max(0f, CooldownInMs);
-
-        public int ResolvedInitialAmmo =>
-            InitialAmmo >= 0 ? InitialAmmo : Mathf.Max(0, MagazineSize);
-
-        public int ResolvedRepeatedPickupAmmo =>
-            RepeatedPickupAmmo >= 0 ? RepeatedPickupAmmo : Mathf.Max(0, MagazineSize);
-
-        public int ResolvedMaxAmmo =>
-            MaxAmmo >= 0 ? MaxAmmo : Mathf.Max(0, MagazineSize);
 
         public bool TryValidateDefinition(out string validationError)
         {
@@ -135,7 +120,7 @@ namespace Unity.MP_FPS
                 return false;
             }
 
-            if (ResolvedFireIntervalSeconds <= 0f)
+            if (FireIntervalSeconds <= 0f)
             {
                 validationError = "Fire interval must be greater than zero.";
                 return false;
@@ -154,18 +139,16 @@ namespace Unity.MP_FPS
                 return false;
             }
 
-            if (ResolvedInitialAmmo < 0 ||
-                ResolvedRepeatedPickupAmmo < 0 ||
-                ResolvedMaxAmmo < 0)
+            if (InitialAmmo < 0 || RepeatedPickupAmmo < 0 || MaxAmmo < 0)
             {
-                validationError = "Resolved ammo values cannot be negative.";
+                validationError = "Ammo values cannot be negative.";
                 return false;
             }
 
-            if (ResolvedInitialAmmo > ResolvedMaxAmmo)
+            if (InitialAmmo > MaxAmmo)
             {
                 validationError =
-                    $"Initial ammo {ResolvedInitialAmmo} exceeds max ammo {ResolvedMaxAmmo}.";
+                    $"Initial ammo {InitialAmmo} exceeds max ammo {MaxAmmo}.";
                 return false;
             }
 

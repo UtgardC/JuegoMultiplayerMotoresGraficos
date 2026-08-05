@@ -19,16 +19,14 @@ MonoBehaviour:
   TriggerMode: 0
   ReticleType: 0
   FireIntervalSeconds: 0.3
-  CooldownInMs: 0.3
-  Damage: 25
+  Damage: 12
   HitscanRange: 100
   InitialAmmo: 40
   RepeatedPickupAmmo: 20
   MaxAmmo: 100
-  MagazineSize: 40
-  ReloadTime: 2
+  HudIcon: {fileID: 0}
   FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: cec448cce50c24c43a0a695fe929560e, type: 3}
-  ThirdPersonWorldModelPrefab: {fileID: 6683437307948915535, guid: 966cebd30c3ac304a9c9cd2d810e45a3, type: 3}
+  ThirdPersonWorldModelPrefab: {fileID: 2382691972890873633, guid: ccca45bcc370d694ca10c6db7a703f0d, type: 3}
   PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:
@@ -70,7 +68,6 @@ MonoBehaviour:
         z: 1237618833
         w: 3997788915
   WeaponFireSfx: {fileID: 11400000, guid: d0eb609f30ee83f48a6b4b0d3cac57e3, type: 2}
-  WeaponReloadSfx: {fileID: 11400000, guid: c45feb500fb09d543a9d8baaed1ff381, type: 2}
   Behavior: 0
   AoeRadius: 5
   ProjectileSpeed: 30

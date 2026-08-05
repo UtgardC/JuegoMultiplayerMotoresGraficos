@@ -16,7 +16,7 @@ El orden prioriza:
 3. Consolidar reglas de partida, score y fin de juego.
 4. Construir el arsenal por slots.
 5. Agregar pickups y ampliar el combate.
-6. Dejar proyectiles especiales, cosmética y limpieza agresiva para el final.
+6. Completar el catálogo hitscan definitivo y dejar cosmética y limpieza agresiva para el final.
 
 No se agregarán tests automatizados. Cada bloque incluye una validación manual proporcional a su riesgo.
 
@@ -471,11 +471,11 @@ El valor persistente evita perder la señal por orden de actualización o por in
 
 `WeaponData` incorpora `WeaponId` independiente del orden del registry, slot 1–10, modo de gatillo, intervalo de disparo expresado inequívocamente en segundos, munición inicial, munición por recogida repetida, máximo total y referencias opcionales para visuales de primera persona, tercera persona y pickup. `WeaponType` reserva `HitscanSpread` sin implementar todavía su simulación; pellets y patrón pertenecen a F10.4.
 
-Los campos `CooldownInMs`, `MagazineSize` y `ReloadTime` permanecen mientras el gameplay actual todavía los consume. Propiedades `Resolved...` ofrecen fallback desde el contrato nuevo hacia esos valores antiguos, de modo que assets previos continúan siendo legibles.
+El 5 de agosto de 2026 se completó la migración del contrato moderno: los consumidores de cadencia usan `FireIntervalSeconds` y la munición usa directamente `InitialAmmo`, `RepeatedPickupAmmo` y `MaxAmmo`. Se retiraron de `WeaponData` y de los cinco assets finales los campos heredados `CooldownInMs`, `MagazineSize`, `ReloadTime` y `WeaponReloadSfx`, junto con sus propiedades de fallback `Resolved...`.
 
 `WeaponRegistry` busca por ID estable cuando detecta el esquema nuevo y conserva lookup por índice exclusivamente para registries antiguos cuyos IDs aún estén sin configurar. También expone búsqueda por slot y validación de nombres, rangos, munición, IDs y slots duplicados. `WeaponManager` registra una única línea al cargar un catálogo válido o un error concreto si el contrato está roto.
 
-Los assets heredados se migraron sin cambiar sus valores efectivos. La numeración canónica posterior reserva `AssaultRifle` como `WeaponId 4`/slot 5 y `Shotgun` como `WeaponId 3`/slot 4. Este último es una definición de arma, no la clase/prefab de jugador Shotgun ya eliminada. Su simulación definitiva se abordará en F10.4.
+Los assets heredados se migraron inicialmente sin cambiar sus valores efectivos. La numeración canónica definitiva quedó como pistola `0/slot 1`, subfusil `1/slot 2`, escopeta `2/slot 3`, rifle `3/slot 4` y sniper `4/slot 5`. La escopeta es una definición de arma, no la clase/prefab de jugador Shotgun ya eliminada; su simulación dispersa definitiva se abordará en F10.4.
 
 La ejecución en Unity confirmó el mensaje `[WeaponRegistry] Loaded 2 weapon definitions using stable IDs.`. Esto valida la importación de los campos nuevos y la selección del modo de lookup estable. La comprobación jugable completa del rifle bajo `V1` continúa como regresión heredada.
 
@@ -501,9 +501,9 @@ La ejecución en Unity confirmó `[WeaponRegistry] Loaded 3 weapon definitions u
 
 **Estado:** implementado; pendiente de regresión `V1`.
 
-Mientras el catálogo conserve una sola arma fija por slot, se adopta `WeaponId = Slot - 1`: pistola `0/slot 1`, escopeta `3/slot 4` y rifle `4/slot 5`. `WeaponIds` centraliza estos valores para que gameplay y datos no repitan números mágicos.
+Mientras el catálogo conserve una sola arma fija por slot, se adopta `WeaponId = Slot - 1`: pistola `0/slot 1`, subfusil `1/slot 2`, escopeta `2/slot 3`, rifle `3/slot 4` y sniper `4/slot 5`. `WeaponIds` centraliza estos valores para que gameplay y datos no repitan números mágicos.
 
-El spawn se movió temporalmente de ID 0 a `WeaponIds.AssaultRifle` para conservar el rifle como arma inicial durante F7.3–F7.7. F7.8 cambiará esa única referencia a `WeaponIds.Pistol`.
+El spawn se movió temporalmente de ID 0 a `WeaponIds.AssaultRifle` para conservar el rifle como arma inicial durante F7.3–F7.7. F7.8 cambió esa única referencia a `WeaponIds.Pistol`.
 
 #### OWNED-WEAPONS-001 — Arsenal mínimo replicado por jugador
 
@@ -617,7 +617,7 @@ La prueba manual confirmó que `EquippedWeaponId`, retícula y audio reaccionaba
 
 **Bloque relacionado:** F7.7A–F7.7C.
 
-**Estado:** infraestructura implementada; creación y asignación de prefab variants 1P pendiente en Unity.
+**Estado:** validado manualmente el 5 de agosto de 2026 con las cinco armas en primera y tercera persona.
 
 Se conserva un solo `PlayerGhost` de red. `WeaponData.FirstPersonViewModelPrefab` referencia un componente `WeaponViewModel` en un prefab owner-only que contiene brazos, un arma, Animator y `MuzzlePoint`. `ThirdPersonWorldModelPrefab` referencia únicamente el modelo que se adjunta al socket de la mano del rig 3P compartido. Ninguna representación visual contiene autoridad, munición, daño, colliders de gameplay ni componentes NetCode.
 
@@ -660,6 +660,32 @@ Prueba manual mínima:
 3. Crear una segunda variante provisional; alternar `1`/`5` y comprobar `created` solo la primera vez y `reused` después.
 4. Confirmar que el Animator activo recibe movimiento, salto, aterrizaje y un `Shoot` por disparo aceptado.
 5. En Direct 2P, comprobar que cada proxy alterna los modelos 3P sin cambiar de pose, recrear al jugador ni duplicar modelos.
+
+#### DEVELOPMENT-ARSENAL-001 — Catálogo de cinco armas y concesión temporal
+
+**Fecha:** 5 de agosto de 2026.
+
+**Bloques relacionados:** corrección de migración de IDs, F7.7 y F7.8.
+
+**Estado:** validado manualmente el 5 de agosto de 2026 en slots 1–5 y desde la vista de un jugador externo.
+
+El mapa canónico queda fijado como pistola `0/slot 1`, subfusil `1/slot 2`, escopeta `2/slot 3`, fusil `3/slot 4` y sniper `4/slot 5`. El orden de elementos dentro de `WeaponRegistry` no decide el arma inicial: cada vida solicita explícitamente `WeaponIds.Pistol` y usa su munición inicial configurada.
+
+`WeaponRegistry.EnableDevelopmentGrantAllWeapons` concede, solo en Editor o Development Build, todas las definiciones registradas cuyos slots estén activos. Esta opción tiene prioridad sobre la semilla individual `EnableDevelopmentOwnedWeaponSeed`, que puede mantenerse para pruebas focalizadas pero debe quedar desactivada mientras se prueban las cinco armas. Ninguno de los dos mecanismos se compila como regla de loadout en una build de producción.
+
+La prueba de cierre consiste en guardar las cinco referencias del registry, activar `Enable Development Grant All Weapons`, iniciar una vida nueva y comprobar las teclas 1–5, munición independiente, viewmodels 1P, world models 3P y un log `[Server][WeaponGrantAll]` con `owned=5`. Tras validar la presentación, se desactiva Grant All para recuperar el loadout objetivo de solo pistola.
+
+También se protegió el diagnóstico de locomoción cuando `PlayerGhost` todavía existe pero su `GhostGameObject` aún no fue enlazado; esa ventana de inicialización ya no debe producir `NullReferenceException` al consultar el rol.
+
+#### COMBAT-CATALOG-001 — Catálogo final exclusivamente hitscan
+
+**Fecha:** 5 de agosto de 2026.
+
+**Estado:** decisión de alcance confirmada.
+
+El catálogo final contiene exactamente cinco armas: pistola, subfusil, escopeta, fusil y sniper. Pistola, subfusil, fusil y sniper usan hitscan simple; la escopeta usará varias trazas hitscan dispersas y nunca un proyectil físico. Se descartan lanzacohetes, lanzagranadas, granadas y cualquier otra arma con proyectiles simulados en vuelo.
+
+La infraestructura de proyectiles heredada del template no se elimina durante un bloque de combate. Primero se termina y valida el catálogo hitscan; después se auditan sus dependencias y se retiran código, ghosts y assets exclusivos en lotes pequeños. Hasta entonces, `WeaponType.Projectile` y los campos serializados asociados pueden permanecer como compatibilidad sin formar parte del diseño objetivo.
 
 ## 2. Reglas de ejecución
 
@@ -721,8 +747,8 @@ Estabilidad de caída
       └─ Arsenal por slots
           ├─ Pickups de armas y drops
           ├─ Packs de salud
-          └─ Catálogo de armas
-              └─ Proyectiles especiales
+          └─ Catálogo hitscan de cinco armas
+              └─ Retiro del prototipo de proyectiles heredado
 
 Todos los sistemas estables
   └─ Capacidad 4/8, limpieza de Relay/assets y cosmética
@@ -1394,7 +1420,7 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.6.
 
-**Estado:** en curso; presentación 1P validada manualmente el 4 de agosto de 2026, validación 3P pendiente.
+**Estado:** completado y validado manualmente el 5 de agosto de 2026 con las cinco armas en 1P/3P.
 
 **Alcance:** primera/tercera persona, animación, retícula y audio reaccionan a `EquippedWeaponId` sin cambiar prefab de jugador.
 
@@ -1410,17 +1436,17 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Cierre:** compila, el juego conserva su presentación anterior sin viewmodels y los logs distinguen `fallback`, `created` y `reused`.
 
-#### F7.7B — Crear el prefab base y dos variantes de desarrollo
+#### F7.7B — Crear el prefab base y las cinco variantes finales
 
 **Tipo:** authoring visual en Unity.
 
 **Dependencia:** F7.7A.
 
-**Estado:** validado manualmente el 4 de agosto de 2026 con `VM_Pistol` y `VM_Rifle`: modelos, idle, swap, disparo y cambio de arma funcionan sin recrear al jugador.
+**Estado:** validado manualmente el 5 de agosto de 2026 con pistola, subfusil, escopeta, fusil y sniper: modelos, equip, disparo y cambio de arma funcionan sin recrear al jugador.
 
-**Alcance:** `VM_Arms_Base`, `VM_Rifle` y una segunda variante provisional; configurar Animator, `WeaponSocket` y `MuzzlePoint`.
+**Alcance:** `VM_Arms_Base` y una variante por cada arma final; configurar Animator, `WeaponSocket` y `MuzzlePoint`.
 
-**Cierre:** el propietario alterna dos viewmodels y puede editar sus clips desde Animation sin tocar `PlayerGhost`.
+**Cierre:** el propietario alterna los cinco viewmodels y puede editar sus clips desde Animation sin tocar `PlayerGhost`.
 
 #### F7.7C — Validar world models 3P
 
@@ -1428,7 +1454,7 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencias:** F7.7A y F7.7B.
 
-**Estado:** preparado; referencia 3P de pistola migrada desde el placeholder de escopeta a `Pfb_Pistol` y origen visual remoto enlazado al `MuzzlePoint` del world model activo, con fallback heredado para modelos antiguos. Pendiente de prueba Direct con dos jugadores.
+**Estado:** validado manualmente el 5 de agosto de 2026: un jugador externo ve correctamente los cinco world models y sus cambios de equipamiento/disparo.
 
 **Alcance:** modelo de arma bajo el rig 3P compartido; misma pose/Animator para todas las armas; caché por jugador e ID.
 
@@ -1440,17 +1466,19 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.6.
 
-**Estado:** pendiente; decisión registrada el 4 de agosto de 2026.
+**Estado:** validado manualmente el 5 de agosto de 2026; configuración final elegida `0,6 s`.
 
-**Alcance:** cuando el servidor acepta un cambio de arma, inicia una ventana configurable de `0,2 s` durante la cual rechaza disparos de ese jugador. La animación `Swap` es exclusivamente visual: ni su duración, Exit Time ni Animation Events autorizan el disparo. `Shoot` puede interrumpir visualmente el swap cuando el servidor acepta el primer tiro.
+**Alcance:** cuando el servidor acepta un cambio real de arma, inicia `PredictedPlayerGhost.WeaponSwitchLockoutRemaining` con el valor global `WeaponRegistry.WeaponSwitchLockoutSeconds`. El código conserva `0,2 s` como fallback para registries nuevos, pero el registry del juego queda configurado en `0,6 s` tras la prueba manual. El timer se replica y también participa en predicción; durante la ventana, servidor y propietario rechazan el disparo sin consumir munición. Solicitar el slot ya equipado no reinicia el timer y el valor `0` desactiva la regla. La retícula permanece gris mientras el bloqueo está activo. La animación `Swap` es exclusivamente visual: ni su duración, Exit Time ni Animation Events autorizan el disparo.
 
-**Cierre:** disparar antes de `0,2 s` no consume munición ni causa daño; al cumplirse la ventana, el primer tiro se acepta normalmente. Cambio rápido entre slots no permite eludir el bloqueo y host/cliente obtienen el mismo resultado.
+**Cierre:** la prueba con `2 s` confirmó retícula gris, ausencia de disparo/consumo y reinicio de la ventana al volver a cambiar. Se eligió `0,6 s` para gameplay. Disparar antes del límite no consume munición ni causa daño; al cumplirse, el primer tiro se acepta normalmente.
 
 ### F7.8 — Hacer que toda vida comience solo con pistola
 
 **Tipo:** corte vertical.
 
 **Dependencias:** F7.2 y F7.7.
+
+**Estado:** implementado el 5 de agosto de 2026; pendiente de validación manual con Grant All desactivado.
 
 **Alcance:** spawn/respawn inicializa buffer con pistola, munición inicial y slot 1 equipado.
 
@@ -1462,7 +1490,9 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.8.
 
-**Alcance:** retirar input `R`, autorrecarga, timers, estado de cargador y validación de reload. Mantener temporalmente assets no hace daño.
+**Estado:** implementado y validado manualmente el 5 de agosto de 2026.
+
+**Alcance:** se retiraron el consumidor del input `R`, el flag enviado, la autorrecarga al llegar a cero, los timers/estado/ticks replicados, la animación/SFX activados por gameplay y el indicador `RELOADING` del HUD. Tras validar el comportamiento sin recarga, también se eliminaron de `WeaponData` y de los cinco assets finales `MagazineSize`, `ReloadTime` y `WeaponReloadSfx`. La acción generada `FPS/Reload`, el campo legacy de `EventHandler` y reglas USS sin consumidor se conservan hasta F12.4 para no regenerar inputs ni modificar prefabs en este bloque.
 
 **Cierre:** disparar hasta 0 bloquea disparo; esperar o pulsar R no cambia munición.
 
@@ -1472,9 +1502,11 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.9.
 
-**Alcance:** mostrar arma/slot y reserva total, sin cargador ni indicador de recarga.
+**Estado:** implementación funcional completada el 5 de agosto de 2026; pendiente asignar los cinco sprites y validar visualmente en Unity.
 
-**Cierre:** cambiar arma actualiza HUD; consumo y cero coinciden con servidor.
+**Alcance:** el HUD muestra una única cifra grande y siempre blanca de munición total, sin denominador de cargador, barra de progreso ni cambios cromáticos por cantidad restante. En la parte inferior se genera una fila fija `01…05`: todos los marcos permanecen visibles durante la ronda, los no poseídos aparecen grises al 20 % de opacidad, los poseídos blancos al 40 % y el equipado añade un borde inferior. Cada `WeaponData` expone `HudIcon` para asignar un sprite. Todos los iconos tienen `52 px` de alto y su ancho se calcula desde la proporción real del sprite; por tanto, cada marco adopta automáticamente el ancho de su arma. La composición horizontal es `padding + imagen + padding + número + padding`. `weaponSlotHorizontalPadding` se configura en `InGameHUD` y se limita a un mínimo de `5 px`, equivalente al margen derecho original. La fila se oculta al mostrar el resultado final.
+
+**Cierre:** asignar los cinco sprites; verificar que posesión y arma equipada actualizan la fila, y que consumo/cero coinciden con servidor.
 
 ### F7.11 — Resetear arsenal en rematch
 
@@ -1650,7 +1682,7 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 ## 14. Fase 10 — Catálogo de combate
 
-Cada arma nueva se añade como contenido después de estabilizar el arquetipo que usa. No se implementan seis armas en una sola tarea.
+El catálogo está cerrado en cinco armas. Esta fase no agrega armas nuevas: consolida sus arquetipos de disparo y luego ajusta cada definición de forma aislada.
 
 ### F10.1 — Consolidar hitscan semiautomático
 
@@ -1672,13 +1704,13 @@ Cada arma nueva se añade como contenido después de estabilizar el arquetipo qu
 
 **Cierre:** una definición de prueba automática dispara a cadencia estable sin superar validación de servidor.
 
-### F10.3 — Incorporar armas hitscan una por una
+### F10.3 — Consolidar las armas hitscan una por una
 
 **Tipo:** contenido.
 
 **Dependencia:** F10.2.
 
-**Alcance por bloque:** una sola arma entre pistolón, subfusil, fusil o sniper; definición, visual, sonido, pickup y tuning.
+**Alcance por bloque:** una sola arma entre subfusil, fusil o sniper; comportamiento semiautomático/automático, definición, visual, sonido y tuning. No se agregan más slots ni armas.
 
 **Cierre por arma:** spawn, pickup, selección, disparo, munición, muerte/drop y respawn.
 
@@ -1714,49 +1746,39 @@ Cada arma nueva se añade como contenido después de estabilizar el arquetipo qu
 
 ---
 
-## 15. Fase 11 — Proyectiles especiales, tardía y opcional
+## 15. Fase 11 — Retirar el prototipo de proyectiles heredado
 
-Esta fase no bloquea la primera versión jugable.
+No habrá armas de proyectiles en el juego final. Esta fase es una limpieza posterior al catálogo hitscan estable; no debe ejecutarse en masa ni mientras existan consumidores dudosos del template.
 
-### F11.1 — Encapsular el prototipo existente
+### F11.1 — Auditar dependencias del prototipo de proyectiles
 
-**Tipo:** diagnóstico/contrato.
+**Tipo:** diagnóstico.
 
 **Dependencia:** F10 estable.
 
-**Alcance:** identificar qué parte del proyectil actual sirve para movimiento, ghost, reconciliación, daño directo y AoE; aislarla del prefab de clase viejo.
+**Alcance:** identificar ramas de disparo, componentes ECS, ghosts, prefabs, VFX, sonidos y campos de `WeaponData` usados exclusivamente por proyectiles, daño directo y AoE heredados.
 
-**Cierre:** mapa de dependencias y un proyectil de prueba sin agregar un arma final.
+**Cierre:** manifiesto `conservar/retirar/dudoso` sin borrar archivos.
 
-### F11.2 — Integrar un lanzacohetes mínimo
+### F11.2 — Retirar la ruta de gameplay de proyectiles
 
-**Tipo:** corte vertical.
+**Tipo:** limpieza funcional.
 
 **Dependencia:** F11.1.
 
-**Alcance:** disparo, consumo, dueño, colisión, daño directo/AoE, destrucción y adquisición por arsenal.
+**Alcance:** eliminar en un bloque controlado la selección `WeaponType.Projectile` y sus consumidores de disparo, conservando temporalmente assets o serialización si todavía evitan referencias rotas.
 
-**Cierre:** host/cliente, impacto en mundo/jugador y proyectil eliminado correctamente.
+**Cierre:** las cinco armas hitscan, daño, kills, respawn y Direct 2P permanecen funcionales; ningún arma puede crear un proyectil.
 
-### F11.3 — Agregar daño propio
+### F11.3 — Retirar ghosts, scripts y assets exclusivos aprobados
 
-**Tipo:** corte vertical.
+**Tipo:** limpieza reversible por lotes.
 
-**Dependencia:** F11.2.
+**Dependencias:** F11.1, F11.2 y aprobación del manifiesto.
 
-**Alcance:** explosión puede dañar al dueño con la misma autoridad y reglas de muerte/accidente definidas.
+**Alcance:** retirar primero prefabs/ghosts, después scripts y finalmente arte/audio que no tenga otros consumidores. Un lote por vez.
 
-**Cierre:** daño propio parcial, muerte propia y atribución de accidente.
-
-### F11.4 — Granada
-
-**Tipo:** corte vertical posterior.
-
-**Dependencia:** F11.3.
-
-**Alcance:** arco, colisiones/rebotes, fusible y explosión. No combinar con el primer cohete.
-
-**Cierre:** trayectoria y detonación consistentes bajo latencia.
+**Cierre:** baking y compilación sin referencias faltantes; escenas y prefabs limpios; reducción registrada.
 
 ---
 
@@ -1878,7 +1900,7 @@ F7 + F8 + F9 completadas. Pistola inicial, arsenal por slots, pickups, drops y s
 
 ### Hito E — Contenido y cierre técnico
 
-F10 y las partes necesarias de F11/F12. Catálogo de armas, capacidad 4/8, limpieza y cosmética opcional.
+F10 + F11 + las partes necesarias de F12. Catálogo hitscan definitivo, retiro del prototipo de proyectiles, capacidad 4/8, limpieza y cosmética opcional.
 
 ## 18. Primer bloque recomendado
 

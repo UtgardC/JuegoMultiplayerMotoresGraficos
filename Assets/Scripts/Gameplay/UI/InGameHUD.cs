@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using UnityEngine.UIElements;
+using System.Collections.Generic;
 using Unity.Entities;
 using Unity.NetCode;
 using UnityEngine.InputSystem.Users;
@@ -10,16 +11,26 @@ namespace Unity.MP_FPS
     [RequireComponent(typeof(UIDocument))]
     public class InGameHUD : MonoBehaviour
     {
+        private sealed class WeaponSlotHudEntry
+        {
+            public uint WeaponId;
+            public bool HasDefinition;
+            public int Slot;
+            public VisualElement Frame;
+        }
+
         [Header("Reticle Configuration")] [SerializeField]
         private float reticleBaseSize = 80f;
+
+        [Header("Weapon Slot HUD")]
+        [SerializeField, Min(k_MinWeaponSlotHorizontalPadding)]
+        private float weaponSlotHorizontalPadding = k_MinWeaponSlotHorizontalPadding;
 
         // UI Element references
         private VisualElement m_RootElement;
         private ProgressBar m_HealthBar;
         private VisualElement m_PlayerHealthBarFill;
-        private ProgressBar m_AmmoBar;
         private Label m_AmmoLabel;
-        private Label m_ReloadingLabel;
         private VisualElement m_Reticle;
         private VisualElement m_WeaponInfoContainer;
         private VisualElement m_HealthInfoContainer;
@@ -31,6 +42,10 @@ namespace Unity.MP_FPS
         private VisualElement m_MatchResultOverlay;
         private Label m_MatchResultLabel;
         private Label m_MatchResultPointsLabel;
+        private VisualElement m_WeaponSlotBar;
+        private readonly List<WeaponSlotHudEntry> m_WeaponSlotEntries = new();
+        private WeaponRegistry m_WeaponSlotRegistry;
+        private float m_WeaponSlotLayoutPadding = -1f;
         private int m_LocalNetworkId = -1;
         private UIDocument m_UiDocument;
         private float m_DefaultSortingOrder;
@@ -45,6 +60,9 @@ namespace Unity.MP_FPS
 
         // The reticle will stay white for at least 100ms after a shot.
         private const float k_ShotFeedbackDuration = 0.1f;
+        private const int k_WeaponSlotCount = 5;
+        private const float k_WeaponSlotIconHeight = 52f;
+        private const float k_MinWeaponSlotHorizontalPadding = 5f;
         private static readonly Color k_HealthBarColor = new Color(0.29f, 0.83f, 0.43f, 0.75f);
         private const string k_CrossReticleClass = "kits-reticle-cross";
         private const string k_TCrossReticleClass = "kits-reticle-tcross";
@@ -71,8 +89,6 @@ namespace Unity.MP_FPS
             }
 
             m_AmmoLabel = m_RootElement.Q<Label>("ammo-label");
-            m_AmmoBar = m_RootElement.Q<ProgressBar>("player-ammo-bar");
-            m_ReloadingLabel = m_RootElement.Q<Label>("reloading-label");
             m_Reticle = m_RootElement.Q<VisualElement>("player-reticle");
             m_WeaponInfoContainer = m_RootElement.Q<VisualElement>("weapon-info-container");
             m_HealthInfoContainer = m_RootElement.Q<VisualElement>("health-info-container");
@@ -84,6 +100,10 @@ namespace Unity.MP_FPS
             m_MatchResultOverlay = m_RootElement.Q<VisualElement>("match-result-overlay");
             m_MatchResultLabel = m_RootElement.Q<Label>("match-result-label");
             m_MatchResultPointsLabel = m_RootElement.Q<Label>("match-result-points-label");
+            m_WeaponSlotBar = m_RootElement.Q<VisualElement>("weapon-slot-bar");
+            m_WeaponSlotRegistry = null;
+            m_WeaponSlotLayoutPadding = -1f;
+            m_WeaponSlotEntries.Clear();
 
             if (m_MatchResultOverlay != null)
             {
@@ -116,7 +136,8 @@ namespace Unity.MP_FPS
                 m_LocalPlayerQuery = m_EntityManager.CreateEntityQuery(
                     ComponentType.ReadOnly<PredictedPlayerGhost>(),
                     ComponentType.ReadOnly<GhostOwnerIsLocal>(),
-                    ComponentType.ReadOnly<GhostOwner>()
+                    ComponentType.ReadOnly<GhostOwner>(),
+                    ComponentType.ReadOnly<PlayerGhost.OwnedWeaponState>()
                 );
                 m_LocalNetworkIdQuery = m_EntityManager.CreateEntityQuery(
                     ComponentType.ReadOnly<NetworkId>()
@@ -147,9 +168,14 @@ namespace Unity.MP_FPS
                 InitializeEcs();
             }
 
+            EnsureWeaponSlotBarLayout();
+
             PredictedPlayerGhost playerData = default;
             bool hasLocalPlayer = m_EntityManager != null &&
                                   m_LocalPlayerQuery.TryGetSingleton(out playerData);
+            Entity localPlayerEntity = hasLocalPlayer
+                ? m_LocalPlayerQuery.GetSingletonEntity()
+                : Entity.Null;
 
             if (m_EntityManager != null &&
                 m_LocalNetworkIdQuery.TryGetSingleton(out NetworkId localNetworkId))
@@ -163,6 +189,10 @@ namespace Unity.MP_FPS
 
             bool matchFinished = UpdateMatchHud();
             SetCombatHudVisible(hasLocalPlayer && !matchFinished);
+            SetWeaponSlotBarVisible(!matchFinished);
+            UpdateWeaponSlotBar(
+                localPlayerEntity,
+                hasLocalPlayer ? playerData.EquippedWeaponID : uint.MaxValue);
 
             // Keep the match clock and score visible while the character is waiting
             // to respawn, but do not show stale health, ammo or reticle values.
@@ -187,24 +217,7 @@ namespace Unity.MP_FPS
             // Update Ammo Label
             if (m_AmmoLabel != null)
             {
-                var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(playerData.EquippedWeaponID);
-                int magazineSize = weaponData != null ? weaponData.MagazineSize : 0;
-
-                // Update Ammo Text and Color
-                m_AmmoLabel.text = $"{playerData.CurrentAmmo.ToString()} / {magazineSize.ToString()}";
-                if (playerData.CurrentAmmo == 0) m_AmmoLabel.style.color = Color.red;
-                else if (playerData.CurrentAmmo <= magazineSize * 0.3f) m_AmmoLabel.style.color = Color.yellow;
-                else m_AmmoLabel.style.color = Color.white;
-
-                m_AmmoBar.highValue = magazineSize;
-                m_AmmoBar.value = playerData.CurrentAmmo;
-            }
-
-            // Update Reloading Indicator
-            if (m_ReloadingLabel != null)
-            {
-                m_ReloadingLabel.style.display =
-                    playerData.ControllerState.IsReloadingState ? DisplayStyle.Flex : DisplayStyle.None;
+                m_AmmoLabel.text = playerData.CurrentAmmo.ToString();
             }
 
             // Update Reticle
@@ -380,6 +393,132 @@ namespace Unity.MP_FPS
             if (m_ReticleContainer != null) m_ReticleContainer.style.display = display;
         }
 
+        private void SetWeaponSlotBarVisible(bool visible)
+        {
+            if (m_WeaponSlotBar != null)
+            {
+                m_WeaponSlotBar.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+        }
+
+        private void EnsureWeaponSlotBarLayout()
+        {
+            if (m_WeaponSlotBar == null ||
+                WeaponManager.Instance == null ||
+                WeaponManager.Instance.WeaponRegistry == null)
+            {
+                return;
+            }
+
+            WeaponRegistry registry = WeaponManager.Instance.WeaponRegistry;
+            float horizontalPadding =
+                Mathf.Max(k_MinWeaponSlotHorizontalPadding, weaponSlotHorizontalPadding);
+            if (m_WeaponSlotRegistry == registry &&
+                Mathf.Approximately(m_WeaponSlotLayoutPadding, horizontalPadding) &&
+                m_WeaponSlotEntries.Count == k_WeaponSlotCount)
+            {
+                return;
+            }
+
+            m_WeaponSlotBar.Clear();
+            m_WeaponSlotEntries.Clear();
+            m_WeaponSlotRegistry = registry;
+            m_WeaponSlotLayoutPadding = horizontalPadding;
+
+            for (int slot = 1; slot <= k_WeaponSlotCount; slot++)
+            {
+                bool hasDefinition = registry.TryGetWeaponDataBySlot(slot, out WeaponData weaponData);
+
+                var frame = new VisualElement
+                {
+                    name = $"weapon-slot-{slot}",
+                    pickingMode = PickingMode.Ignore,
+                    tooltip = hasDefinition ? weaponData.WeaponName : $"Slot {slot:D2}"
+                };
+                frame.AddToClassList("weapon-slot-frame");
+                frame.AddToClassList("weapon-slot-unowned");
+                frame.style.paddingLeft = horizontalPadding;
+                frame.style.paddingRight = horizontalPadding;
+
+                var icon = new VisualElement
+                {
+                    name = $"weapon-slot-{slot}-icon",
+                    pickingMode = PickingMode.Ignore
+                };
+                icon.AddToClassList("weapon-slot-icon");
+                float iconWidth = k_WeaponSlotIconHeight;
+                if (hasDefinition && weaponData.HudIcon != null)
+                {
+                    Rect spriteRect = weaponData.HudIcon.rect;
+                    if (spriteRect.height > 0f)
+                    {
+                        iconWidth = k_WeaponSlotIconHeight * spriteRect.width / spriteRect.height;
+                    }
+
+                    icon.style.backgroundImage =
+                        new StyleBackground(Background.FromSprite(weaponData.HudIcon));
+                }
+                icon.style.width = iconWidth;
+                icon.style.height = k_WeaponSlotIconHeight;
+                icon.style.marginRight = horizontalPadding;
+
+                var number = new Label(slot.ToString("D2"))
+                {
+                    name = $"weapon-slot-{slot}-number",
+                    pickingMode = PickingMode.Ignore
+                };
+                number.AddToClassList("weapon-slot-number");
+
+                frame.Add(icon);
+                frame.Add(number);
+                m_WeaponSlotBar.Add(frame);
+                m_WeaponSlotEntries.Add(new WeaponSlotHudEntry
+                {
+                    WeaponId = hasDefinition ? weaponData.WeaponId : uint.MaxValue,
+                    HasDefinition = hasDefinition,
+                    Slot = slot,
+                    Frame = frame
+                });
+            }
+        }
+
+        private void UpdateWeaponSlotBar(Entity localPlayerEntity, uint equippedWeaponId)
+        {
+            bool hasOwnedWeaponBuffer =
+                localPlayerEntity != Entity.Null &&
+                m_EntityManager != null &&
+                m_EntityManager.Exists(localPlayerEntity);
+            DynamicBuffer<PlayerGhost.OwnedWeaponState> ownedWeapons = default;
+            if (hasOwnedWeaponBuffer)
+            {
+                ownedWeapons =
+                    m_EntityManager.GetBuffer<PlayerGhost.OwnedWeaponState>(localPlayerEntity, true);
+            }
+
+            for (int entryIndex = 0; entryIndex < m_WeaponSlotEntries.Count; entryIndex++)
+            {
+                WeaponSlotHudEntry entry = m_WeaponSlotEntries[entryIndex];
+                bool isOwned = false;
+                if (hasOwnedWeaponBuffer && entry.HasDefinition)
+                {
+                    for (int ownedIndex = 0; ownedIndex < ownedWeapons.Length; ownedIndex++)
+                    {
+                        if (ownedWeapons[ownedIndex].Slot == entry.Slot)
+                        {
+                            isOwned = true;
+                            break;
+                        }
+                    }
+                }
+
+                bool isEquipped =
+                    isOwned && entry.HasDefinition && entry.WeaponId == equippedWeaponId;
+                entry.Frame.EnableInClassList("weapon-slot-unowned", !isOwned);
+                entry.Frame.EnableInClassList("weapon-slot-owned", isOwned);
+                entry.Frame.EnableInClassList("weapon-slot-equipped", isEquipped);
+            }
+        }
+
         private void UpdateReticleVisual(PredictedPlayerGhost playerData)
         {
             if (m_Reticle == null)
@@ -430,9 +569,10 @@ namespace Unity.MP_FPS
             m_Reticle.style.height = reticleBaseSize;
 
             // Determine if the player can shoot
-            bool isReloading = playerData.ControllerState.IsReloadingState;
             bool justFired = playerData.ControllerState.Shoot;
-            bool isWeaponOnCooldown = playerData.WeaponCooldown < weaponData.CooldownInMs;
+            bool isWeaponOnCooldown =
+                playerData.WeaponCooldown < weaponData.FireIntervalSeconds ||
+                playerData.WeaponSwitchLockoutRemaining > 0f;
 
             if (justFired)
             {
@@ -441,14 +581,8 @@ namespace Unity.MP_FPS
 
             bool greyReticleVisual = false;
 
-            // Weapon reloading
-            if (isReloading)
-            {
-                greyReticleVisual = true;
-                m_shotFeedbackTimer = 0f;
-            }
             // Weapon is on cooldown AND we are not in the shot feedback window.
-            else if (isWeaponOnCooldown && m_shotFeedbackTimer <= 0)
+            if (isWeaponOnCooldown && m_shotFeedbackTimer <= 0)
             {
                 greyReticleVisual = true;
             }
