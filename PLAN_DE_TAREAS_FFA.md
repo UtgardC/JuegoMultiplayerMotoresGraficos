@@ -563,7 +563,7 @@ La validación manual confirmó las teclas principal y numérica, un único even
 
 **Bloque relacionado:** F7.6.
 
-**Estado:** validado manualmente en host local el 31 de julio de 2026; comprobación del cliente remoto pendiente para el próximo control multijugador agrupado.
+**Estado:** validado manualmente en Direct host/cliente el 31 de julio de 2026.
 
 Cuando llega una solicitud activa, el servidor busca el número de slot exclusivamente dentro del buffer `OwnedWeaponState` del jugador. Una definición presente en `WeaponRegistry` no basta para equipar: si el buffer no contiene el slot, se registra `[Server][WeaponSlotEquip] Ignored` y el estado no cambia.
 
@@ -577,7 +577,7 @@ Para validar un cambio real antes de que existan pickups, `WeaponRegistry` incor
 
 **Bloque relacionado:** optimización de flujo antes de F7.7.
 
-**Estado:** implementado; pendiente de validación manual en entradas consecutivas a Play Mode.
+**Estado:** validado manualmente en entradas consecutivas a Play Mode el 31 de julio de 2026.
 
 La medición del último arranque mostró que el Editor principal empleó aproximadamente 57 segundos en recargar el dominio y 62 segundos en el refresco forzado asociado. La instancia adicional Player 2 empleó aproximadamente 97 segundos en recargar el dominio y 148 segundos en completar su refresco. Los assets bajo `Assets` ocupan aproximadamente 285 MB, por lo que la recarga de código y paquetes es el cuello de botella inmediato.
 
@@ -600,6 +600,66 @@ Prueba manual mínima:
 4. En el siguiente control de dos jugadores, repetir una entrada adicional con Player 2 y comprobar conexión, un único mensaje de join y ausencia de estado heredado.
 
 Si aparece estado persistente entre ejecuciones, el cambio es reversible restaurando **Reload Domain and Scene** mientras se identifica el campo estático que falte reiniciar.
+
+#### WEAPON-PRESENTATION-001 — Arma equipada visible sin cambiar de prefab de jugador
+
+**Fecha:** 1 de agosto de 2026.
+
+**Bloque relacionado:** F7.7.
+
+**Estado:** intento reemplazado por `WEAPON-VIEWMODEL-001`; no cerrar F7.7 con esta ruta.
+
+La prueba manual confirmó que `EquippedWeaponId`, retícula y audio reaccionaban correctamente, pero la referencia provisional de escopeta asignada a la pistola fue deserializada como nula. El log informó `visual=Pfb_assaultRifle (fallback)` y nunca cambió el modelo. Además, sustituir solo la malla dentro del rig del rifle no ofrece una base apropiada para animaciones 1P específicas. La implementación se conserva únicamente como antecedente de diagnóstico y se sustituye por viewmodels completos.
+
+#### WEAPON-VIEWMODEL-001 — Viewmodel 1P por arma y world model 3P compartido
+
+**Fecha:** 2 de agosto de 2026.
+
+**Bloque relacionado:** F7.7A–F7.7C.
+
+**Estado:** infraestructura implementada; creación y asignación de prefab variants 1P pendiente en Unity.
+
+Se conserva un solo `PlayerGhost` de red. `WeaponData.FirstPersonViewModelPrefab` referencia un componente `WeaponViewModel` en un prefab owner-only que contiene brazos, un arma, Animator y `MuzzlePoint`. `ThirdPersonWorldModelPrefab` referencia únicamente el modelo que se adjunta al socket de la mano del rig 3P compartido. Ninguna representación visual contiene autoridad, munición, daño, colliders de gameplay ni componentes NetCode.
+
+`PlayerGhost` observa exclusivamente el `EquippedWeaponState` replicado. La primera vez que se equipa un ID, instancia su representación y la guarda por `WeaponId`; los cambios posteriores desactivan el modelo anterior y reactivan el ya cacheado. El propietario crea viewmodels 1P; los proxies crean world models 3P. Mientras una definición no tenga viewmodel, se mantienen los brazos/rifle heredados como fallback para permitir una migración gradual. La caché visual no concede ownership y nunca permite equipar un slot que el servidor haya rechazado.
+
+`WeaponViewModel` centraliza el Animator activo y el origen del fogonazo. `FirstPersonController` deja de depender permanentemente del Animator serializado en el player y puede recibir el Animator del viewmodel activo. El contrato común obligatorio y deliberadamente pequeño es `Shoot` (trigger), `IsShooting` (bool) y `Equip` (trigger). Los viewmodels no necesitan parámetros de locomoción, salto o aterrizaje: sus brazos solo representan pose, equipamiento y disparo. El controlador conserva esas animaciones en los rigs heredados que sí las implementen, pero comprueba la presencia de cada parámetro antes de utilizarlo. Un solo `EventHandler` permanece en la raíz del prefab base como puente para los sonidos de paso generados por movimiento; no necesita repetirse en el mismo GameObject de cada Animator. El daño, la munición y la cadencia continúan dependiendo del servidor y de `LastShotTick`, nunca de Animation Events.
+
+##### Autoría de `VM_Arms_Base`
+
+El prefab base contiene solo lo compartido:
+
+```text
+VM_Arms_Base
+├─ WeaponViewModel
+├─ EventHandler
+└─ Armature_1P
+   ├─ Animator
+   ├─ malla y esqueleto de brazos
+   └─ WeaponSocket
+```
+
+No contiene cámara, AudioListener, player controller, colliders, scripts de daño ni arma. Como punto inicial compatible con el prefab actual, `Armature_1P` usa posición local `(0, -3.15, 0)`, escala `(2, 2, 2)` y rotación Y aproximada `7.648°`; estos valores son tuning visual, no contrato de código.
+
+##### Autoría de una nueva arma 1P
+
+1. Crear un **Prefab Variant** de `VM_Arms_Base`, por ejemplo `VM_Rifle`.
+2. Abrir la variante en Prefab Mode y colocar el modelo bajo `WeaponSocket`.
+3. Crear `MuzzlePoint` en la boca del cañón y asignarlo al componente `WeaponViewModel`.
+4. Asignar el Animator Controller del arma. Puede reutilizar el controlador base o un override/controlador propio, pero debe conservar `Shoot`, `IsShooting` y `Equip` con sus tipos correctos.
+5. Crear o editar `Equip`, pose/idle y `Shoot` desde la ventana Animation. No existe animación de recarga en el diseño objetivo.
+6. Arrastrar el componente `WeaponViewModel` del prefab al campo `First Person View Model Prefab` de su `WeaponData`.
+7. Asignar el prefab de arma sin brazos a `Third Person World Model Prefab` y el visual de suelo a `Pickup Visual Prefab` cuando F8 lo requiera.
+
+El proyecto ya incluye `Armature_1P_Rifle.controller`, `Armature_1P_Shotgun.controller` y sus equivalentes 3P. Se pueden usar como referencia o transición, pero no vuelven a representar clases de jugador.
+
+Prueba manual mínima:
+
+1. Sin viewmodels asignados, iniciar Direct host y confirmar `viewModel=legacy-rifle fallback` sin regresiones de cámara, movimiento o disparo.
+2. Crear y asignar `VM_Rifle`; al iniciar debe registrarse `cache=created` y el rifle heredado no debe quedar visible por debajo.
+3. Crear una segunda variante provisional; alternar `1`/`5` y comprobar `created` solo la primera vez y `reused` después.
+4. Confirmar que el Animator activo recibe movimiento, salto, aterrizaje y un `Shoot` por disparo aceptado.
+5. En Direct 2P, comprobar que cada proxy alterna los modelos 3P sin cambiar de pose, recrear al jugador ni duplicar modelos.
 
 ## 2. Reglas de ejecución
 
@@ -1322,7 +1382,7 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencias:** F7.4 y F7.5.
 
-**Estado:** implementado; pendiente de validación Direct host/cliente.
+**Estado:** validado manualmente en Direct host/cliente el 31 de julio de 2026.
 
 **Alcance:** servidor busca el slot en el buffer; cambia `EquippedWeaponId` si existe; ignora si no existe.
 
@@ -1334,9 +1394,57 @@ Esta fase es prioritaria porque el fallo actual contamina cualquier prueba poste
 
 **Dependencia:** F7.6.
 
+**Estado:** en curso; presentación 1P validada manualmente el 4 de agosto de 2026, validación 3P pendiente.
+
 **Alcance:** primera/tercera persona, animación, retícula y audio reaccionan a `EquippedWeaponId` sin cambiar prefab de jugador.
 
 **Cierre:** dos armas de desarrollo pueden alternarse sin recrear jugador ni perder movimiento.
+
+#### F7.7A — Contrato y caché de presentación
+
+**Tipo:** contrato técnico.
+
+**Estado:** implementado y validado con dos viewmodels 1P el 4 de agosto de 2026.
+
+**Alcance:** `WeaponViewModel`, campos diferenciados 1P/3P, Animator intercambiable, caché por `WeaponId` y fallback heredado.
+
+**Cierre:** compila, el juego conserva su presentación anterior sin viewmodels y los logs distinguen `fallback`, `created` y `reused`.
+
+#### F7.7B — Crear el prefab base y dos variantes de desarrollo
+
+**Tipo:** authoring visual en Unity.
+
+**Dependencia:** F7.7A.
+
+**Estado:** validado manualmente el 4 de agosto de 2026 con `VM_Pistol` y `VM_Rifle`: modelos, idle, swap, disparo y cambio de arma funcionan sin recrear al jugador.
+
+**Alcance:** `VM_Arms_Base`, `VM_Rifle` y una segunda variante provisional; configurar Animator, `WeaponSocket` y `MuzzlePoint`.
+
+**Cierre:** el propietario alterna dos viewmodels y puede editar sus clips desde Animation sin tocar `PlayerGhost`.
+
+#### F7.7C — Validar world models 3P
+
+**Tipo:** integración visual Direct 2P.
+
+**Dependencias:** F7.7A y F7.7B.
+
+**Estado:** preparado; referencia 3P de pistola migrada desde el placeholder de escopeta a `Pfb_Pistol` y origen visual remoto enlazado al `MuzzlePoint` del world model activo, con fallback heredado para modelos antiguos. Pendiente de prueba Direct con dos jugadores.
+
+**Alcance:** modelo de arma bajo el rig 3P compartido; misma pose/Animator para todas las armas; caché por jugador e ID.
+
+**Cierre:** ambos clientes ven el cambio remoto, sin duplicados ni objetos de red adicionales.
+
+#### F7.7D — Bloqueo autoritativo de disparo tras cambiar de arma
+
+**Tipo:** regla de gameplay de servidor.
+
+**Dependencia:** F7.6.
+
+**Estado:** pendiente; decisión registrada el 4 de agosto de 2026.
+
+**Alcance:** cuando el servidor acepta un cambio de arma, inicia una ventana configurable de `0,2 s` durante la cual rechaza disparos de ese jugador. La animación `Swap` es exclusivamente visual: ni su duración, Exit Time ni Animation Events autorizan el disparo. `Shoot` puede interrumpir visualmente el swap cuando el servidor acepta el primer tiro.
+
+**Cierre:** disparar antes de `0,2 s` no consume munición ni causa daño; al cumplirse la ventana, el primer tiro se acepta normalmente. Cambio rápido entre slots no permite eludir el bloqueo y host/cliente obtienen el mismo resultado.
 
 ### F7.8 — Hacer que toda vida comience solo con pistola
 

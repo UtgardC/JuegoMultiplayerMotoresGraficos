@@ -17,7 +17,7 @@ MonoBehaviour:
   WeaponName: Assault Rifle
   Type: 0
   TriggerMode: 1
-  ReticleType: 0
+  ReticleType: 1
   FireIntervalSeconds: 0.1
   CooldownInMs: 0.1
   Damage: 10
@@ -27,8 +27,8 @@ MonoBehaviour:
   MaxAmmo: 30
   MagazineSize: 30
   ReloadTime: 0.7
-  FirstPersonVisualPrefab: {fileID: 0}
-  ThirdPersonVisualPrefab: {fileID: 0}
+  FirstPersonViewModelPrefab: {fileID: 3140426876023844623, guid: 271b738655c370f489b08eb43af979e8, type: 3}
+  ThirdPersonWorldModelPrefab: {fileID: 1119261124383352257, guid: aaf24e02248e0994888ebc66fc25f916, type: 3}
   PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:

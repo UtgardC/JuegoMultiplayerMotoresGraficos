@@ -1,5 +1,7 @@
 ﻿using UnityEngine;
 
+using UnityEngine.Serialization;
+
 namespace Unity.MP_FPS
 {
     public static class WeaponIds
@@ -83,11 +85,12 @@ namespace Unity.MP_FPS
         public float ReloadTime = 2.0f; // Time in seconds
 
         [Header("Presentation")]
-        [Tooltip("Optional first-person visual instantiated by the equipped-weapon presentation layer.")]
-        public GameObject FirstPersonVisualPrefab;
+        [Tooltip("Optional owner-only viewmodel prefab. It contains arms, this weapon, its Animator and muzzle point.")]
+        public WeaponViewModel FirstPersonViewModelPrefab;
 
-        [Tooltip("Optional third-person visual instantiated for remote players.")]
-        public GameObject ThirdPersonVisualPrefab;
+        [FormerlySerializedAs("ThirdPersonVisualPrefab")]
+        [Tooltip("Optional weapon-only model cached on the shared third-person hand socket.")]
+        public GameObject ThirdPersonWorldModelPrefab;
 
         [Tooltip("Optional visual used by map pickups and dropped weapons.")]
         public GameObject PickupVisualPrefab;
@@ -163,6 +166,13 @@ namespace Unity.MP_FPS
             {
                 validationError =
                     $"Initial ammo {ResolvedInitialAmmo} exceeds max ammo {ResolvedMaxAmmo}.";
+                return false;
+            }
+
+            if (FirstPersonViewModelPrefab != null &&
+                !FirstPersonViewModelPrefab.TryValidateContract(out string viewModelError))
+            {
+                validationError = $"First-person viewmodel is invalid: {viewModelError}";
                 return false;
             }
 

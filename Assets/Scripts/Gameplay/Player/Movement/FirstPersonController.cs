@@ -261,6 +261,8 @@ public class FirstPersonController : MonoBehaviour
     [SerializeField] private Animator m_Animator_1P;
     [SerializeField] private Animator m_Animator_3P;
     [SerializeField] private bool m_EnableAnimationLogging = false;
+    public Animator FirstPersonAnimator => m_Animator_1P;
+    private bool m_FirstPersonAnimatorHasIsMoving = true;
     private DamageVisualsController m_DamageVisualsController;
     private uint _lastProcessedHitTick = 0;
     private uint _lastAnimatedShotTick = 0;
@@ -320,6 +322,16 @@ public class FirstPersonController : MonoBehaviour
     private float3 m_LastRequestedMovement;
     private float3 m_LastAppliedMovement;
 #endif
+
+    public void SetFirstPersonAnimator(Animator animator)
+    {
+        if (animator != null)
+        {
+            m_Animator_1P = animator;
+            m_FirstPersonAnimatorHasIsMoving = HasAnimatorParameter(animator,
+                AnimationParameters.IsMoving, AnimatorControllerParameterType.Float);
+        }
+    }
 
 #if UNITY_EDITOR || DEBUG
     private MovementType m_PrevMovementType;
@@ -558,8 +570,11 @@ public class FirstPersonController : MonoBehaviour
             bool isClientOwned = (m_PlayerGhost.Role == MultiplayerRole.ClientOwned);
             if (isClientOwned)
             {
-                Unity.MP_FPS.EventHandler eventHandler = m_Animator_1P.GetComponent<Unity.MP_FPS.EventHandler>();
-                eventHandler.onFootDown = true;
+                Unity.MP_FPS.EventHandler eventHandler = FindAnimatorEventHandler(m_Animator_1P);
+                if (eventHandler != null)
+                {
+                    eventHandler.onFootDown = true;
+                }
             }
         }
         else if (!isGrounded && state.MovementType == MovementType.Standing)
@@ -821,19 +836,25 @@ public class FirstPersonController : MonoBehaviour
         // Reloading
         if (ghostState.LastReloadTick > _lastAnimatedReloadTick)
         {
-            if (m_EnableAnimationLogging)
+            if (HasAnimatorParameter(animator, AnimationParameters.Reload,
+                    AnimatorControllerParameterType.Trigger))
             {
-                Debug.Log($"[ANIMATION] Firing RELOAD trigger at Tick: {ghostState.LastReloadTick.ToString()}");
+                if (m_EnableAnimationLogging)
+                {
+                    Debug.Log($"[ANIMATION] Firing RELOAD trigger at Tick: {ghostState.LastReloadTick.ToString()}");
+                }
+
+                animator.SetTrigger(AnimationParameters.Reload);
             }
-
-            animator.SetTrigger(AnimationParameters.Reload);
-
 
             var weaponData = WeaponManager.Instance.WeaponRegistry.GetWeaponData(ghostState.EquippedWeaponID);
             if (weaponData != null && weaponData.WeaponReloadSfx != null)
             {
-                Unity.MP_FPS.EventHandler eventHandler = animator.GetComponent<Unity.MP_FPS.EventHandler>();
-                eventHandler.reloadSFX = weaponData.WeaponReloadSfx;
+                Unity.MP_FPS.EventHandler eventHandler = FindAnimatorEventHandler(animator);
+                if (eventHandler != null)
+                {
+                    eventHandler.reloadSFX = weaponData.WeaponReloadSfx;
+                }
             }
 
             _lastAnimatedReloadTick = ghostState.LastReloadTick;
@@ -842,27 +863,45 @@ public class FirstPersonController : MonoBehaviour
         // Jumping
         if (ghostState.LastJumpTick > _lastAnimatedJumpTick)
         {
-            if (m_EnableAnimationLogging)
+            if (HasAnimatorParameter(animator, AnimationParameters.Jump,
+                    AnimatorControllerParameterType.Trigger))
             {
-                Debug.Log($"[ANIMATION] Firing JUMP trigger at Tick: {ghostState.LastJumpTick.ToString()}");
+                if (m_EnableAnimationLogging)
+                {
+                    Debug.Log($"[ANIMATION] Firing JUMP trigger at Tick: {ghostState.LastJumpTick.ToString()}");
+                }
+
+                animator.SetTrigger(AnimationParameters.Jump);
             }
 
-            animator.SetTrigger(AnimationParameters.Jump);
             _lastAnimatedJumpTick = ghostState.LastJumpTick;
         }
 
         // Landing
         if (ghostState.LastLandTick > _lastAnimatedLandTick)
         {
-            if (m_EnableAnimationLogging)
+            bool supportsJump = HasAnimatorParameter(animator, AnimationParameters.Jump,
+                AnimatorControllerParameterType.Trigger);
+            bool supportsLand = HasAnimatorParameter(animator, AnimationParameters.Land,
+                AnimatorControllerParameterType.Trigger);
+
+            if (supportsLand)
             {
-                Debug.Log($"[ANIMATION] Firing LAND trigger at Tick: {ghostState.LastLandTick.ToString()}");
+                if (m_EnableAnimationLogging)
+                {
+                    Debug.Log($"[ANIMATION] Firing LAND trigger at Tick: {ghostState.LastLandTick.ToString()}");
+                }
+
+                // A jump trigger emitted while already in JumpLoop can otherwise remain
+                // queued and restart the air state after the landing transition.
+                if (supportsJump)
+                {
+                    animator.ResetTrigger(AnimationParameters.Jump);
+                }
+
+                animator.SetTrigger(AnimationParameters.Land);
             }
 
-            // A jump trigger emitted while already in JumpLoop can otherwise remain
-            // queued and restart the air state after the landing transition.
-            animator.ResetTrigger(AnimationParameters.Jump);
-            animator.SetTrigger(AnimationParameters.Land);
             _lastAnimatedLandTick = ghostState.LastLandTick;
         }
 
@@ -904,8 +943,36 @@ public class FirstPersonController : MonoBehaviour
 
     private void ApplyFirstPersonMovementAnimation(Animator animator, in ControllerState state)
     {
+        if (!m_FirstPersonAnimatorHasIsMoving)
+        {
+            return;
+        }
+
         float targetIsMovingValue = (state.AnimatorTargetSpeed != 0.0f) ? 1.0f : 0.0f;
         animator.SetFloat(AnimationParameters.IsMoving, targetIsMovingValue);
+    }
+
+    private static bool HasAnimatorParameter(Animator animator, int parameterHash,
+        AnimatorControllerParameterType expectedType)
+    {
+        AnimatorControllerParameter[] parameters = animator.parameters;
+        for (int parameterIndex = 0; parameterIndex < parameters.Length; parameterIndex++)
+        {
+            AnimatorControllerParameter parameter = parameters[parameterIndex];
+            if (parameter.nameHash == parameterHash && parameter.type == expectedType)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Unity.MP_FPS.EventHandler FindAnimatorEventHandler(Animator animator)
+    {
+        return animator != null
+            ? animator.GetComponentInParent<Unity.MP_FPS.EventHandler>(true)
+            : null;
     }
 
     private void ApplyThirdPersonMovementAnimation(Animator animator, in ControllerState state, float currentHealth)
@@ -1225,8 +1292,11 @@ public class FirstPersonController : MonoBehaviour
                     if (t >= 0.5f)
                     {
                         footstepStartTimer += 0.5f;
-                        Unity.MP_FPS.EventHandler eventHandler = m_Animator_1P.GetComponent<Unity.MP_FPS.EventHandler>();
-                        eventHandler.onFootDown = true;
+                        Unity.MP_FPS.EventHandler eventHandler = FindAnimatorEventHandler(m_Animator_1P);
+                        if (eventHandler != null)
+                        {
+                            eventHandler.onFootDown = true;
+                        }
                     }
                 }
             }

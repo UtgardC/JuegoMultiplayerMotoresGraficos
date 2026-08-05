@@ -245,6 +245,9 @@ MonoBehaviour:
   <ShotOrigin>k__BackingField: {fileID: 429955562769033583}
   <VisualShotOrigin1P>k__BackingField: {fileID: 696101458029249202}
   <VisualShotOrigin3P>k__BackingField: {fileID: 5761123598763691873}
+  m_FirstPersonViewModelRoot: {fileID: 1666222585322407308}
+  m_ThirdPersonWeaponSocket: {fileID: 9058850953426319252}
+  m_DefaultThirdPersonWeaponVisual: {fileID: 8945649620727223797}
   m_Animator3P: {fileID: 9034346848951870918}
   <MainCameraPrefab>k__BackingField: {fileID: 8944336655422409498, guid: f6d148d888ffbf54b9afe9936dfaec1f, type: 3}
 --- !u!114 &1290565221828185357

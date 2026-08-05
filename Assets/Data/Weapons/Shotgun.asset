@@ -27,8 +27,8 @@ MonoBehaviour:
   MaxAmmo: 10
   MagazineSize: 10
   ReloadTime: 3
-  FirstPersonVisualPrefab: {fileID: 0}
-  ThirdPersonVisualPrefab: {fileID: 0}
+  FirstPersonViewModelPrefab: {fileID: 0}
+  ThirdPersonWorldModelPrefab: {fileID: 2988344315331986269, guid: 5c34b4e182de72b49823905b7090f92e, type: 3}
   PickupVisualPrefab: {fileID: 0}
   ProjectileGhostPrefab:
     <GhostPrefab>k__BackingField:

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Unity.Cinemachine;
 using Unity.Collections;
 using Unity.Entities;
@@ -23,6 +24,12 @@ namespace Unity.MP_FPS
         [field: FormerlySerializedAs("<VisualShotOrigin>k__BackingField")] [field: SerializeField] 
         public Transform VisualShotOrigin1P { get; private set; }
         [field: SerializeField] public Transform VisualShotOrigin3P { get; private set; }
+
+        [Header("Equipped Weapon Presentation")]
+        [Tooltip("Parent for owner-only VM_Weapon prefab instances. Normally the ViewPoint transform.")]
+        [SerializeField] private Transform m_FirstPersonViewModelRoot;
+        [SerializeField] private Transform m_ThirdPersonWeaponSocket;
+        [SerializeField] private Transform m_DefaultThirdPersonWeaponVisual;
 
         [Header("Manual Aiming Setup")]
         [SerializeField] private Animator m_Animator3P;
@@ -51,6 +58,30 @@ namespace Unity.MP_FPS
         private bool m_OwnedWeaponContractLogged;
         private bool m_HasLoggedEquippedWeapon;
         private uint m_LastLoggedEquippedWeaponId;
+        private readonly Dictionary<uint, WeaponViewModel> m_FirstPersonViewModels = new();
+        private readonly Dictionary<uint, GameObject> m_ThirdPersonWorldModels = new();
+        private WeaponViewModel m_ActiveFirstPersonViewModel;
+        private GameObject m_ActiveThirdPersonWorldModel;
+        private Animator m_LegacyFirstPersonAnimator;
+        private Transform m_LegacyVisualShotOrigin1P;
+        private Transform m_LegacyVisualShotOrigin3P;
+        private RendererState[] m_LegacyFirstPersonRendererStates;
+        private RendererState[] m_DefaultThirdPersonRendererStates;
+        private bool m_WeaponPresentationInitialized;
+        private bool m_HasPresentedWeapon;
+        private uint m_LastPresentedWeaponId;
+
+        private readonly struct RendererState
+        {
+            public readonly Renderer Renderer;
+            public readonly bool WasEnabled;
+
+            public RendererState(Renderer renderer)
+            {
+                Renderer = renderer;
+                WasEnabled = renderer.enabled;
+            }
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Init()
@@ -104,6 +135,12 @@ namespace Unity.MP_FPS
         {
             GetRequiredComponent(out m_Controller);
             m_ReticleVector = ReticlePoint.localPosition;
+            m_LegacyFirstPersonAnimator = m_Controller.FirstPersonAnimator;
+            m_LegacyVisualShotOrigin1P = VisualShotOrigin1P;
+            m_LegacyVisualShotOrigin3P = VisualShotOrigin3P;
+            m_LegacyFirstPersonRendererStates = CaptureRendererStates(m_OwnerVisuals.transform);
+            m_DefaultThirdPersonRendererStates =
+                CaptureRendererStates(m_DefaultThirdPersonWeaponVisual);
         }
         
         private void LateUpdate()
@@ -182,6 +219,8 @@ namespace Unity.MP_FPS
 
         public override void OnGhostPreDestroy()
         {
+            ResetWeaponPresentation();
+
             if (PlayerGhostManager.TryGetInstanceByRole(Role, out var playerManager))
             {
                 playerManager.Unregister(this);
@@ -233,6 +272,7 @@ namespace Unity.MP_FPS
         {
             LogOwnedWeaponContractOnce();
             LogEquippedWeaponChange();
+            UpdateEquippedWeaponPresentation();
 
             var predictedPlayerGhost = ReadGhostComponentData<PredictedPlayerGhost>();
             var controllerState = predictedPlayerGhost.ControllerState;
@@ -330,6 +370,322 @@ namespace Unity.MP_FPS
                     $"slot={entry.Slot}, ammo={entry.Ammo}.");
                 return;
             }
+        }
+
+        private void UpdateEquippedWeaponPresentation()
+        {
+            if ((Role != MultiplayerRole.ClientOwned && Role != MultiplayerRole.ClientProxy) ||
+                !TryReadGhostComponentData(out EquippedWeaponState equippedWeapon))
+            {
+                return;
+            }
+
+            if (m_HasPresentedWeapon &&
+                m_LastPresentedWeaponId == equippedWeapon.EquippedWeaponId)
+            {
+                return;
+            }
+
+            WeaponManager weaponManager = WeaponManager.Instance;
+            if (weaponManager == null || weaponManager.WeaponRegistry == null ||
+                !weaponManager.WeaponRegistry.TryGetWeaponData(
+                    equippedWeapon.EquippedWeaponId,
+                    out WeaponData weaponData))
+            {
+                return;
+            }
+
+            if (!TryInitializeWeaponPresentation())
+            {
+                return;
+            }
+
+            if (Role == MultiplayerRole.ClientOwned)
+            {
+                bool created = PresentFirstPersonWeapon(weaponData);
+
+                string viewModelName = m_ActiveFirstPersonViewModel != null
+                    ? m_ActiveFirstPersonViewModel.name
+                    : "legacy-rifle fallback";
+                string cacheResult = m_ActiveFirstPersonViewModel == null
+                    ? "fallback"
+                    : created ? "created" : "reused";
+                string fireSound = weaponData.WeaponFireSfx != null
+                    ? weaponData.WeaponFireSfx.name
+                    : "none";
+
+                Debug.Log(
+                    $"[Client][WeaponPresentation] equipped={weaponData.WeaponId}, " +
+                    $"slot={weaponData.Slot}, viewModel={viewModelName}, " +
+                    $"cache={cacheResult}, reticle={weaponData.ReticleType}, " +
+                    $"fireSfx={fireSound}.");
+            }
+            else
+            {
+                PresentThirdPersonWeapon(weaponData);
+            }
+
+            m_HasPresentedWeapon = true;
+            m_LastPresentedWeaponId = equippedWeapon.EquippedWeaponId;
+        }
+
+        private bool TryInitializeWeaponPresentation()
+        {
+            if (m_WeaponPresentationInitialized)
+            {
+                return true;
+            }
+
+            if (m_FirstPersonViewModelRoot == null && m_OwnerVisuals != null)
+            {
+                m_FirstPersonViewModelRoot = m_OwnerVisuals.transform.parent;
+            }
+
+            if (m_DefaultThirdPersonWeaponVisual == null)
+            {
+                m_DefaultThirdPersonWeaponVisual =
+                    FindDescendantByName(m_OtherPlayerVisuals.transform, "Pfb_assaultRifle");
+            }
+
+            if (m_ThirdPersonWeaponSocket == null && m_DefaultThirdPersonWeaponVisual != null)
+            {
+                m_ThirdPersonWeaponSocket = m_DefaultThirdPersonWeaponVisual.parent;
+            }
+
+            if (m_LegacyFirstPersonRendererStates == null && m_OwnerVisuals != null)
+            {
+                m_LegacyFirstPersonRendererStates =
+                    CaptureRendererStates(m_OwnerVisuals.transform);
+            }
+
+            if (m_DefaultThirdPersonRendererStates == null)
+            {
+                m_DefaultThirdPersonRendererStates =
+                    CaptureRendererStates(m_DefaultThirdPersonWeaponVisual);
+            }
+
+            bool hasRequiredReferences = Role == MultiplayerRole.ClientOwned
+                ? m_FirstPersonViewModelRoot != null && m_OwnerVisuals != null
+                : m_ThirdPersonWeaponSocket != null && m_DefaultThirdPersonWeaponVisual != null;
+
+            if (!hasRequiredReferences)
+            {
+                Debug.LogError(
+                    $"[Client][WeaponPresentation] Missing {(Role == MultiplayerRole.ClientOwned ? "first-person viewmodel root" : "third-person weapon socket/default visual")}.",
+                    this);
+                return false;
+            }
+
+            m_WeaponPresentationInitialized = true;
+            return true;
+        }
+
+        private bool PresentFirstPersonWeapon(WeaponData weaponData)
+        {
+            if (m_ActiveFirstPersonViewModel != null)
+            {
+                m_ActiveFirstPersonViewModel.gameObject.SetActive(false);
+                m_ActiveFirstPersonViewModel = null;
+            }
+
+            WeaponViewModel viewModelPrefab = weaponData.FirstPersonViewModelPrefab;
+            if (viewModelPrefab == null)
+            {
+                RestoreLegacyFirstPersonPresentation();
+                return false;
+            }
+
+            bool created = false;
+            if (!m_FirstPersonViewModels.TryGetValue(weaponData.WeaponId, out WeaponViewModel viewModel) ||
+                viewModel == null)
+            {
+                viewModel = Instantiate(viewModelPrefab, m_FirstPersonViewModelRoot, false);
+                viewModel.name = $"VM_{weaponData.WeaponName}";
+
+                if (!viewModel.TryValidateContract(out string validationError))
+                {
+                    Debug.LogError(
+                        $"[Client][WeaponPresentation] {viewModelPrefab.name} is invalid: " +
+                        validationError,
+                        viewModelPrefab);
+                    viewModel.gameObject.SetActive(false);
+                    Destroy(viewModel.gameObject);
+                    RestoreLegacyFirstPersonPresentation();
+                    return false;
+                }
+
+                SetLayerRecursively(viewModel.transform, (int)LayerIndex.FirstPersonOverlay);
+                DisableShadows(viewModel.transform);
+                viewModel.gameObject.SetActive(false);
+                m_FirstPersonViewModels[weaponData.WeaponId] = viewModel;
+                created = true;
+            }
+
+            SetRendererStatesVisible(m_LegacyFirstPersonRendererStates, false);
+            viewModel.gameObject.SetActive(true);
+            m_ActiveFirstPersonViewModel = viewModel;
+            Controller.SetFirstPersonAnimator(viewModel.Animator);
+            VisualShotOrigin1P = viewModel.MuzzlePoint;
+            viewModel.PlayEquip();
+            return created;
+        }
+
+        private void RestoreLegacyFirstPersonPresentation()
+        {
+            SetRendererStatesVisible(m_LegacyFirstPersonRendererStates, true);
+            Controller.SetFirstPersonAnimator(m_LegacyFirstPersonAnimator);
+            VisualShotOrigin1P = m_LegacyVisualShotOrigin1P;
+        }
+
+        private void PresentThirdPersonWeapon(WeaponData weaponData)
+        {
+            if (m_ActiveThirdPersonWorldModel != null)
+            {
+                m_ActiveThirdPersonWorldModel.SetActive(false);
+                m_ActiveThirdPersonWorldModel = null;
+            }
+
+            GameObject worldModelPrefab = weaponData.ThirdPersonWorldModelPrefab;
+            if (worldModelPrefab == null)
+            {
+                SetRendererStatesVisible(m_DefaultThirdPersonRendererStates, true);
+                VisualShotOrigin3P = m_LegacyVisualShotOrigin3P;
+                return;
+            }
+
+            if (!m_ThirdPersonWorldModels.TryGetValue(
+                    weaponData.WeaponId,
+                    out GameObject worldModel) ||
+                worldModel == null)
+            {
+                worldModel = Instantiate(worldModelPrefab, m_ThirdPersonWeaponSocket, false);
+                worldModel.name = $"WM_{weaponData.WeaponName}";
+                SetLayerRecursively(
+                    worldModel.transform,
+                    m_DefaultThirdPersonWeaponVisual.gameObject.layer);
+                worldModel.SetActive(false);
+                m_ThirdPersonWorldModels[weaponData.WeaponId] = worldModel;
+            }
+
+            SetRendererStatesVisible(m_DefaultThirdPersonRendererStates, false);
+            worldModel.SetActive(true);
+            m_ActiveThirdPersonWorldModel = worldModel;
+            VisualShotOrigin3P =
+                FindDescendantByName(worldModel.transform, "MuzzlePoint") ??
+                m_LegacyVisualShotOrigin3P;
+        }
+
+        private static Transform FindDescendantByName(Transform root, string descendantName)
+        {
+            if (root == null)
+            {
+                return null;
+            }
+
+            if (root.name == descendantName)
+            {
+                return root;
+            }
+
+            for (int childIndex = 0; childIndex < root.childCount; childIndex++)
+            {
+                Transform match = FindDescendantByName(root.GetChild(childIndex), descendantName);
+                if (match != null)
+                {
+                    return match;
+                }
+            }
+
+            return null;
+        }
+
+        private static RendererState[] CaptureRendererStates(Transform visualRoot)
+        {
+            if (visualRoot == null)
+            {
+                return null;
+            }
+
+            Renderer[] renderers = visualRoot.GetComponentsInChildren<Renderer>(true);
+            var states = new RendererState[renderers.Length];
+            for (int rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
+            {
+                states[rendererIndex] = new RendererState(renderers[rendererIndex]);
+            }
+
+            return states;
+        }
+
+        private static void SetRendererStatesVisible(RendererState[] states, bool visible)
+        {
+            if (states == null)
+            {
+                return;
+            }
+
+            for (int stateIndex = 0; stateIndex < states.Length; stateIndex++)
+            {
+                RendererState state = states[stateIndex];
+                if (state.Renderer != null)
+                {
+                    state.Renderer.enabled = visible && state.WasEnabled;
+                }
+            }
+        }
+
+        private static void DisableShadows(Transform visualRoot)
+        {
+            if (visualRoot == null)
+            {
+                return;
+            }
+
+            Renderer[] renderers = visualRoot.GetComponentsInChildren<Renderer>(true);
+            for (int rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
+            {
+                renderers[rendererIndex].shadowCastingMode =
+                    UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
+
+        private static void SetLayerRecursively(Transform root, int layer)
+        {
+            root.gameObject.layer = layer;
+            for (int childIndex = 0; childIndex < root.childCount; childIndex++)
+            {
+                SetLayerRecursively(root.GetChild(childIndex), layer);
+            }
+        }
+
+        private void ResetWeaponPresentation()
+        {
+            foreach (WeaponViewModel viewModel in m_FirstPersonViewModels.Values)
+            {
+                if (viewModel != null)
+                {
+                    viewModel.gameObject.SetActive(false);
+                    Destroy(viewModel.gameObject);
+                }
+            }
+
+            foreach (GameObject worldModel in m_ThirdPersonWorldModels.Values)
+            {
+                if (worldModel != null)
+                {
+                    worldModel.SetActive(false);
+                    Destroy(worldModel);
+                }
+            }
+
+            m_FirstPersonViewModels.Clear();
+            m_ThirdPersonWorldModels.Clear();
+            m_ActiveFirstPersonViewModel = null;
+            m_ActiveThirdPersonWorldModel = null;
+            RestoreLegacyFirstPersonPresentation();
+            SetRendererStatesVisible(m_DefaultThirdPersonRendererStates, true);
+            VisualShotOrigin3P = m_LegacyVisualShotOrigin3P;
+            m_WeaponPresentationInitialized = false;
+            m_HasPresentedWeapon = false;
         }
 
         public bool SetPlayerPositionFromRPC(float3 rpcPosition, float positionErrorSq)
